@@ -1,0 +1,7 @@
+# originals kept out of the repo (processed versions live in assets/)
+/WhatsApp Image *.jpeg
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
