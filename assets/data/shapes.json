@@ -1,0 +1,38 @@
+{
+  "count": 28000,
+  "tier1": 12000,
+  "shapes": {
+    "portrait": {
+      "file": "portrait.bin",
+      "visible": 28000,
+      "aspect": 0.7935,
+      "width": 0.7687,
+      "height": 0.9688
+    },
+    "india": {
+      "file": "india.bin",
+      "visible": 12000,
+      "aspect": 0.895,
+      "width": 0.8964,
+      "height": 1.0015,
+      "bhopal": [
+        -0.1641,
+        0.044
+      ]
+    },
+    "ship": {
+      "file": "ship.bin",
+      "visible": 2400,
+      "aspect": 3.7378,
+      "width": 0.9959,
+      "height": 0.2664
+    },
+    "fourth": {
+      "file": "fourth.bin",
+      "visible": 2600,
+      "aspect": 1.4797,
+      "width": 1.4961,
+      "height": 1.0111
+    }
+  }
+}

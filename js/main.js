@@ -1,32 +1,21 @@
 import { PROJECTS } from './data.js';
 import * as Shapes from './shapes.js';
 import { ParticleField } from './particles.js';
+import { initCursor } from './cursor.js';
+import { glassify, lensFilter, lensSupported } from './glass.js';
+import { initScrollbar } from './scrollbar.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
 const lerp = (a, b, t) => a + (b - a) * t;
 const smooth = (t) => t * t * (3 - 2 * t);
+const pad2 = (n) => String(n).padStart(2, '0');
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
 const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const coarse = matchMedia('(pointer: coarse)').matches;
 const isPortrait = () => innerWidth < innerHeight || innerWidth < 760;
-
-/* ---------------------------------------------------------------- grain */
-(function grain() {
-  const c = document.createElement('canvas');
-  c.width = c.height = 160;
-  const ctx = c.getContext('2d');
-  const img = ctx.createImageData(160, 160);
-  for (let i = 0; i < img.data.length; i += 4) {
-    const v = Math.random() * 255;
-    img.data[i] = img.data[i + 1] = img.data[i + 2] = v;
-    img.data[i + 3] = 255;
-  }
-  ctx.putImageData(img, 0, 0);
-  document.documentElement.style.setProperty('--noise', `url(${c.toDataURL()})`);
-})();
 
 /* ---------------------------------------------------------------- text splitting */
 function splitWords(el) {
@@ -59,7 +48,10 @@ function splitWords(el) {
 
 function splitChars(el, cls = 'char') {
   let i = 0;
-  if (!el.hasAttribute('aria-label')) el.setAttribute('aria-label', el.textContent.trim().replace(/\s+/g, ' '));
+  if (!el.hasAttribute('aria-label')) {
+    const text = [...el.childNodes].map((n) => n.textContent.trim()).filter(Boolean).join(' ');
+    el.setAttribute('aria-label', text.replace(/\s+/g, ' '));
+  }
   const walk = (node) => {
     for (const child of [...node.childNodes]) {
       if (child.nodeType === 3) {
@@ -86,115 +78,146 @@ function splitChars(el, cls = 'char') {
 $$('.split').forEach(splitWords);
 $$('.blur-anim').forEach((el) => splitChars(el));
 splitChars($('.contact__email'), 'ch');
-
-/* stagger block reveals inside each section */
 $$('main section').forEach((sec) => $$('.reveal', sec).forEach((el, i) => el.style.setProperty('--anim-delay', `${0.12 + i * 0.09}s`)));
 
-/* ---------------------------------------------------------------- work tiles */
+/* ---------------------------------------------------------------- project covers */
 function rng(seed) {
   return () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
 }
 
-function motif(kind, accent, seed) {
+const dot = (x, y, r, o, cls = 'd') => `<circle class="${cls}" cx="${x.toFixed(2)}" cy="${y.toFixed(2)}" r="${r}" fill-opacity="${o.toFixed(2)}"/>`;
+
+/** Dot-drawn illustrations: the same visual language as the particle field. */
+function motif(kind, seed) {
   const r = rng(seed);
-  const svg = (inner) => `<svg class="motif" viewBox="0 0 160 100" preserveAspectRatio="xMidYMid slice" aria-hidden="true">${inner}</svg>`;
+  let s = '';
   if (kind === 'rings') {
-    let s = '';
-    for (let i = 1; i <= 12; i++) s += `<circle cx="116" cy="46" r="${i * 5.2}" fill="none" stroke="${accent}" stroke-opacity="${(0.55 - i * 0.04).toFixed(2)}" stroke-width="${i % 3 === 0 ? 0.5 : 0.25}"/>`;
-    s += `<path d="M116 0V100M56 46H160" stroke="${accent}" stroke-opacity=".18" stroke-width=".25"/>`;
-    s += `<path d="M104 52 L110 38 L124 36 L130 48 L122 58 L108 59 Z" fill="${accent}" fill-opacity=".16" stroke="${accent}" stroke-width=".5"/>`;
-    s += `<path d="M110 38 L116 47 L124 36 M116 47 L122 58 M116 47 L104 52" stroke="${accent}" stroke-opacity=".7" stroke-width=".3"/>`;
-    return svg(s);
-  }
-  if (kind === 'grid') {
-    let s = '';
-    for (let y = 0; y < 4; y++) {
-      for (let x = 0; x < 7; x++) {
-        const hot = r() > 0.72;
-        s += `<rect x="${72 + x * 12}" y="${9 + y * 15}" width="9.5" height="10.5" rx="1.4" fill="${accent}" fill-opacity="${hot ? 0.5 : 0.08}" stroke="${accent}" stroke-opacity="${hot ? 0.9 : 0.25}" stroke-width=".3"/>`;
-        if (hot) s += `<rect x="${72 + x * 12}" y="${21 + y * 15}" width="${(3 + r() * 6.5).toFixed(1)}" height=".9" fill="${accent}"/>`;
+    // concentric scan rings around a stippled nugget
+    const cx = 50, cy = 52;
+    for (let k = 0; k < 7; k++) {
+      const rad = 10 + k * 6.2;
+      const n = Math.round((Math.PI * 2 * rad) / 3);
+      const hot = k === 3;
+      for (let i = 0; i < n; i++) {
+        const a = (i / n) * Math.PI * 2 + k * 0.3;
+        s += dot(cx + Math.cos(a) * rad, cy + Math.sin(a) * rad, hot ? 0.75 : 0.55, hot ? 1 : 0.75 - k * 0.08, hot ? 'a' : 'd');
       }
     }
-    return svg(s);
-  }
-  if (kind === 'graph') {
-    const nodes = Array.from({ length: 26 }, () => [62 + r() * 92, 8 + r() * 84]);
-    const ring = [[118, 40], [130, 52], [124, 66], [108, 64], [104, 48]];
-    let s = '';
-    nodes.forEach((a, i) => nodes.slice(i + 1).forEach((b) => {
-      if (Math.hypot(a[0] - b[0], a[1] - b[1]) < 19) s += `<line x1="${a[0].toFixed(1)}" y1="${a[1].toFixed(1)}" x2="${b[0].toFixed(1)}" y2="${b[1].toFixed(1)}" stroke="${accent}" stroke-opacity=".25" stroke-width=".3"/>`;
-    }));
-    ring.forEach((a, i) => { const b = ring[(i + 1) % ring.length]; s += `<line x1="${a[0]}" y1="${a[1]}" x2="${b[0]}" y2="${b[1]}" stroke="#ff6b5a" stroke-width=".5"/>`; });
-    nodes.forEach((n) => { s += `<circle cx="${n[0].toFixed(1)}" cy="${n[1].toFixed(1)}" r="1.1" fill="${accent}" fill-opacity=".8"/>`; });
-    ring.forEach((n) => { s += `<circle cx="${n[0]}" cy="${n[1]}" r="2" fill="#ff6b5a"/><circle cx="${n[0]}" cy="${n[1]}" r="4" fill="none" stroke="#ff6b5a" stroke-opacity=".4" stroke-width=".3"/>`; });
-    return svg(s);
-  }
-  if (kind === 'contours') {
-    let s = '';
-    for (let k = 0; k < 16; k++) {
-      let d = '';
-      const base = 6 + k * 6.2, amp = 3 + r() * 4, ph = r() * 6;
-      for (let x = 0; x <= 160; x += 4) {
-        const y = base + Math.sin(x * 0.045 + ph) * amp + Math.sin(x * 0.11 + k) * 1.6;
-        d += `${x === 0 ? 'M' : 'L'}${x} ${y.toFixed(1)}`;
+    for (let y = -6; y <= 6; y += 2) {
+      for (let x = -7; x <= 7; x += 2) {
+        const xx = x + (y % 4 ? 1 : 0);
+        if (Math.abs(xx) * 0.75 + Math.abs(y) < 7) s += dot(cx + xx, cy + y, 0.7, 0.9, 'a');
       }
-      s += `<path d="${d}" fill="none" stroke="${accent}" stroke-opacity="${k % 4 === 0 ? 0.55 : 0.2}" stroke-width="${k % 4 === 0 ? 0.45 : 0.25}"/>`;
     }
-    s += `<path d="M0 72 C30 64 52 80 80 70 S130 58 160 66 V100 H0Z" fill="${accent}" fill-opacity=".08"/>`;
-    return svg(s);
+  } else if (kind === 'grid') {
+    // a grid of images, each a 4x4 dot matrix; a few are picked out as classified
+    const picks = new Set([1, 6, 11, 12]);
+    for (let ty = 0; ty < 4; ty++) {
+      for (let tx = 0; tx < 4; tx++) {
+        const id = ty * 4 + tx;
+        const ox = 12 + tx * 20, oy = 12 + ty * 20;
+        const on = picks.has(id);
+        for (let y = 0; y < 4; y++) for (let x = 0; x < 4; x++) {
+          s += dot(ox + x * 4, oy + y * 4, on ? 0.75 : 0.6, on ? 1 : 0.25 + r() * 0.25, on ? 'a' : 'd');
+        }
+      }
+    }
+  } else if (kind === 'graph') {
+    // a dotted network; one ring of linked nodes is flagged
+    const nodes = Array.from({ length: 22 }, () => [10 + r() * 82, 10 + r() * 80]);
+    const ring = [[58, 34], [72, 44], [68, 60], [52, 62], [46, 46]];
+    const line = (a, b, cls, o) => {
+      const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      const n = Math.floor(len / 2.4);
+      for (let i = 1; i < n; i++) {
+        const t = i / n;
+        s += dot(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, 0.35, o, cls);
+      }
+    };
+    nodes.forEach((a, i) => nodes.slice(i + 1).forEach((b) => { if (Math.hypot(a[0] - b[0], a[1] - b[1]) < 22) line(a, b, 'd', 0.35); }));
+    ring.forEach((a, i) => line(a, ring[(i + 1) % ring.length], 'w', 0.9));
+    nodes.forEach((n) => { s += dot(n[0], n[1], 1.3, 0.85, 'a'); });
+    ring.forEach((n) => { s += dot(n[0], n[1], 1.8, 1, 'w'); });
+  } else if (kind === 'contours') {
+    // topographic contours, with the drivable trail picked out
+    for (let k = 0; k < 13; k++) {
+      const base = 12 + k * 6.4, amp = 2.5 + r() * 3, ph = r() * 6;
+      for (let x = 4; x <= 96; x += 2.6) {
+        const y = base + Math.sin(x * 0.06 + ph) * amp + Math.sin(x * 0.15 + k) * 1.2;
+        const trail = Math.abs(x - (50 + Math.sin(y * 0.09) * 14)) < 7;
+        s += dot(x, y, trail ? 0.7 : 0.5, trail ? 1 : k % 4 === 0 ? 0.7 : 0.32, trail ? 'a' : 'd');
+      }
+    }
   }
-  return '';
+  return `<svg viewBox="0 0 100 100" preserveAspectRatio="xMidYMid meet" aria-hidden="true">${s}</svg>`;
 }
 
-function cover(p, big = false) {
+// one small line icon per project, drawn in the card's own colour
+const ICONS = {
+  cairn: '<ellipse cx="8" cy="13" rx="4.4" ry="1.7"/><ellipse cx="8" cy="9.7" rx="3.2" ry="1.4"/><ellipse cx="8" cy="6.8" rx="2.1" ry="1.1"/><ellipse cx="8" cy="4.4" rx="1.1" ry=".8"/>',
+  gem: '<path d="M4 6l2-3h4l2 3-4 7.5z"/><path d="M4 6h8M6 3l2 3 2-3M8 6v7.5"/>',
+  eye: '<path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z"/><circle cx="8" cy="8" r="2.1"/>',
+  pulse: '<path d="M1.5 8.5h3l1.6-4 2.6 7.5 1.8-5 1 1.5h3"/>',
+  sunrise: '<path d="M1.8 12.2h12.4M4.3 12.2a3.7 3.7 0 0 1 7.4 0M8 4v1.8M3.4 6.4l1.2 1.2M12.6 6.4l-1.2 1.2"/>',
+  shield: '<path d="M8 1.8l5 1.9v3.9c0 3.1-2.1 5.6-5 6.6-2.9-1-5-3.5-5-6.6V3.7z"/><path d="M5.8 8.1l1.6 1.6 2.9-3.1"/>',
+  trail: '<path d="M1.5 13.2l4.4-7 3 4.6 2-3.1 3.6 5.5z"/><path d="M6.6 13.2c1-1.4 2.4-1.8 3.8-2.9" stroke-dasharray="1 1.5"/>',
+};
+
+function cover(p) {
   const c = p.cover;
-  if (c.type === 'shot') {
-    return `<img class="shot" src="${c.src}" alt="${esc(p.title)}: ${esc(p.tagline)}" loading="lazy" decoding="async"><div class="cover cover--shot"></div>`;
+  let visual = '';
+  if (c.type === 'browser') {
+    visual = `<div class="frame frame--browser"><div class="frame__bar"><i></i><i></i><i></i><span>${esc(c.url || '')}</span></div><img src="${c.src}" alt="${esc(p.title)} website" loading="lazy" decoding="async"></div>`;
+  } else if (c.type === 'phone') {
+    visual = `<div class="frame frame--phone"><img src="${c.src}" alt="${esc(p.title)} on a phone" loading="lazy" decoding="async"></div>`;
+  } else {
+    visual = motif(c.motif, p.id.length * 97 + 13);
   }
-  const phone = c.type === 'phone' ? `<div class="phone" style="left:${big ? 56 : 58}%"><img src="${c.src}" alt="${esc(p.title)} running on a phone" loading="lazy" decoding="async"></div>` : '';
-  const metric = c.metric || p.stats[0][0];
-  const label = c.metricLabel || p.stats[0][1];
+  const [gx, gy] = c.glow || [75, 40];
+  const icon = ICONS[c.icon] ? `<svg class="cover__icon" viewBox="0 0 16 16" aria-hidden="true">${ICONS[c.icon]}</svg>` : '';
   return `
-    ${c.motif ? motif(c.motif, c.accent, p.id.length * 97 + 13) : ''}
-    ${phone}
-    <div class="cover">
-      <div class="cover__top"><span class="cover__label">${esc(p.kind)}</span><span class="cover__label">${esc(p.year)}</span></div>
-      <div class="cover__bottom"><div><div class="cover__metric">${esc(metric)}</div><div class="cover__label">${esc(label)}</div></div>${c.type === 'phone' ? '' : `<span class="cover__title">${esc(p.title)}</span>`}</div>
+    <div class="cover" style="--accent:${c.accent || 'var(--fg)'};--gx:${gx}%;--gy:${gy}%;--tilt:${c.tilt || 0}deg">
+      <div class="cover__top label"><span>${icon}${esc(p.kind)}</span><span>${esc(p.year)}</span></div>
+      <div class="cover__visual">${visual}</div>
+      <div class="cover__metric"><span class="num">${esc(c.metric || p.stats[0][0])}</span><span class="label">${esc(c.metricLabel || p.stats[0][1])}</span></div>
     </div>`;
 }
 
 const track = $('.work__track');
 track.innerHTML = PROJECTS.map((p, i) => `
   <div role="listitem">
-    <button class="tile" type="button" data-id="${p.id}" data-hover data-label="View" aria-label="${esc(p.title)}: ${esc(p.tagline)} Open details">
-      <div class="tile__media" style="--cover-bg:${p.cover.bg};--cover-accent:${p.cover.accent}">${cover(p)}</div>
+    <button class="tile" type="button" data-id="${p.id}" aria-label="${esc(p.title)}: ${esc(p.tagline)} Open details">
+      <div class="tile__media">${cover(p)}</div>
       <div class="tile__caption">
-        <span class="t-m"><span class="tile__index">${String(i + 1).padStart(2, '0')}</span>${esc(p.title)}</span>
-        <span class="t-mono muted">${esc(p.kind)} · ${esc(p.year)}</span>
+        <span class="lead"><span class="tile__index">${pad2(i + 1)}</span>${esc(p.title)}</span>
+        <span class="label muted tile__more">View project →</span>
       </div>
     </button>
   </div>`).join('');
-$('.pin--work-kicker p').innerHTML = `Selected work · <span class="work-count">01</span> / ${String(PROJECTS.length).padStart(2, '0')}`;
+$('.pin--work .muted').textContent = ` / ${pad2(PROJECTS.length)}`;
 
-/* ---------------------------------------------------------------- case panel */
+/* ---------------------------------------------------------------- project details */
 const caseEl = $('.case');
 const caseBody = $('.case__body');
 let lastFocus = null;
 
 function openCase(id) {
-  const p = PROJECTS.find((x) => x.id === id);
+  const i = PROJECTS.findIndex((x) => x.id === id);
+  const p = PROJECTS[i];
   if (!p) return;
   lastFocus = document.activeElement;
   caseBody.innerHTML = `
-    <p class="t-mono muted">${esc(p.kind)} · ${esc(p.year)}${p.role ? ` · ${esc(p.role)}` : ''}</p>
-    <h2 class="t-l" id="case-title">${esc(p.title)}</h2>
-    <p class="case__tagline">${esc(p.tagline)}</p>
-    <div class="case__media" style="--cover-bg:${p.cover.bg};--cover-accent:${p.cover.accent}">${cover(p, true)}</div>
-    <p class="t-s">${esc(p.summary)}</p>
-    <div class="case__stats">${p.stats.map(([n, l]) => `<div><b>${esc(n)}</b><span class="t-mono muted">${esc(l)}</span></div>`).join('')}</div>
-    <ul class="ticks t-s">${p.bullets.map((b) => `<li>${esc(b)}</li>`).join('')}</ul>
-    <ul class="chips" aria-label="Stack">${p.stack.map((s) => `<li>${esc(s)}</li>`).join('')}</ul>
-    ${p.links.length ? `<div class="case__links t-s">${p.links.map(([l, u]) => `<a href="${u}" target="_blank" rel="noopener" data-hover>${esc(l)} ↗</a>`).join('')}</div>` : ''}`;
+    <p class="kicker is-visible"><span>${pad2(i + 1)}</span>${esc(p.kind)} · ${esc(p.year)}</p>
+    <div class="stack stack--tight">
+      <h2 class="case__title" id="case-title">${esc(p.title)}</h2>
+      <p class="case__tagline">${esc(p.tagline)}</p>
+    </div>
+    <div class="case__media">${cover(p)}</div>
+    <p class="body">${esc(p.summary)}</p>
+    <div class="stats" style="--n:${p.stats.length}">${p.stats.map(([n, l]) => `<div><span class="num">${esc(n)}</span><span class="label muted">${esc(l)}</span></div>`).join('')}</div>
+    <div class="stack stack--tight"><p class="label muted">What I built</p><ul class="ticks body">${p.bullets.map((b) => `<li>${esc(b)}</li>`).join('')}</ul></div>
+    <div class="stack stack--tight"><p class="label muted">Built with${p.role ? ` · ${esc(p.role)}` : ''}</p><ul class="chips">${p.stack.map((s) => `<li>${esc(s)}</li>`).join('')}</ul></div>
+    ${p.links.length ? `<div class="case__links">${p.links.map(([l, u]) => `<a class="pill body" href="${u}" target="_blank" rel="noopener">${esc(l)} ↗</a>`).join('')}</div>` : ''}`;
   caseEl.hidden = false;
   $('.case__panel').scrollTop = 0;
   requestAnimationFrame(() => requestAnimationFrame(() => caseEl.setAttribute('data-open', 'true')));
@@ -240,27 +263,23 @@ $$('[data-copy]').forEach((a) => a.addEventListener('click', () => {
 }));
 
 /* ---------------------------------------------------------------- cursor */
-const cursor = $('.cursor');
-const dot = $('.cursor__dot');
-const pointer = { x: innerWidth / 2, y: innerHeight / 2, sx: innerWidth / 2, sy: innerHeight / 2, nx: 0, ny: 0, on: 0, onTarget: 0, last: 0 };
-const customCursor = !coarse && !reduced;
-if (customCursor) document.documentElement.classList.add('has-custom-cursor');
+initCursor($('.cursor'));
 
-addEventListener('pointermove', (e) => {
-  pointer.x = e.clientX;
-  pointer.y = e.clientY;
-  pointer.onTarget = 1;
-  pointer.last = performance.now();
-  if (customCursor) cursor.setAttribute('data-visible', 'true');
-}, { passive: true });
-document.addEventListener('pointerleave', () => { pointer.onTarget = 0; cursor.setAttribute('data-visible', 'false'); });
-addEventListener('blur', () => { pointer.onTarget = 0; });
-document.addEventListener('pointerover', (e) => {
-  const t = e.target.closest('[data-hover]');
-  if (!t) { cursor.removeAttribute('data-hover'); return; }
-  if (t.dataset.label) { cursor.setAttribute('data-hover', 'label'); dot.setAttribute('data-label', t.dataset.label); }
-  else cursor.setAttribute('data-hover', 'true');
-});
+/* ---------------------------------------------------------------- glass */
+if (lensSupported) {
+  document.documentElement.classList.add('has-lens');
+  // the cursor lens is always 40px, its hover size
+  $('.cursor').style.setProperty('--lens', lensFilter('lens-cursor', 40, 40, { radius: 20, bevel: 14, strength: 18 }));
+}
+glassify($('.nav .pill'), 'lens-pill', (w, h) => ({ radius: h / 2, bevel: h * 0.45, strength: 14 }));
+
+// pointer position, used only to turn the portrait slightly towards the mouse
+// pointer position: turns the portrait slightly and carries the light that shades every dot
+const pointer = { x: innerWidth / 2, y: innerHeight / 2, active: false };
+addEventListener('pointermove', (e) => { pointer.x = e.clientX; pointer.y = e.clientY; pointer.active = e.pointerType === 'mouse' || e.pointerType === 'pen'; }, { passive: true });
+document.documentElement.addEventListener('pointerleave', () => { pointer.active = false; });
+// the light glides after the cursor; without one (touch, or the mouse has left) it rests upper left
+const light = { x: 0, y: 0, z: 2, ready: false };
 
 /* ---------------------------------------------------------------- reveals */
 const io = new IntersectionObserver((entries) => {
@@ -273,24 +292,39 @@ const io = new IntersectionObserver((entries) => {
 }, { threshold: 0.15, rootMargin: '0px 0px -6% 0px' });
 
 /* ---------------------------------------------------------------- scroll timeline */
+// shape slots in the particle field
 const SHAPE_OF = { hero: 0, statement: 0, globe: 1, india: 2, experience: 3, approach: 4, work: 5, recognition: 6, contact: 7 };
-const PORTRAIT_ASPECT = 420 / 495;
-let indiaGeo = null;
-let textAspect = 1.4;
+// how many dots each section shows (a shape name means "what the build tool relaxed for it"),
+// so small shapes are not overcrowded and every section reads at the same density
+const DOTS = { hero: 'portrait', statement: 'portrait', globe: 14000, india: 'india', experience: 'ship', approach: 7000, work: 4500, recognition: 'fourth', contact: 2600 };
+// how far each dot may stray from its stippled spot (shape units, about 45% of the dot spacing),
+// enough to look hand-scattered without fraying any outline
+const JITTER = { hero: 0.0016, statement: 0.0016, globe: 0.006, india: 0.0027, experience: 0.0021, approach: 0.0035, work: 0.0045, recognition: 0.0058, contact: 0.0025 };
+const fracFor = (name) => {
+  const v = DOTS[name];
+  const n = typeof v === 'string' ? meta[v]?.visible ?? 28000 : v;
+  return field ? Math.min(1, n / field.N) : 1;
+};
+let meta = { portrait: { width: 0.77 }, india: { aspect: 0.9, bhopal: [0, 0] }, fourth: { aspect: 1.48 } };
 let outlineC = [0, 0];
 let stops = [];
 let field = null;
 let view = { w: 4, h: 2.5, pxToWorld: 0.003 };
 const turn = { x: 0, y: 0 };
 
-function xfFor(name, t, P) {
+// on phones these sections are taller than the screen, so their shape sits at the top and
+// scrolls away with the text instead of staying pinned behind it
+const FLOW = new Set(['experience', 'approach', 'recognition']);
+
+/** Where each section puts its shape: A = [x, y, scale, rotY], B = [rotX, rotZ, alpha, size]. */
+function xfFor(name, t, P, drift = 0) {
   const { w, h } = view;
-  const A = [0, 0, 1, 0];
+  const A = [0, drift, 1, 0];
   const B = [0, 0, 1, 1];
   switch (name) {
     case 'hero':
       A[1] = -h * 0.06;
-      A[2] = P ? Math.min(h * 0.74, (w * 1.08) / PORTRAIT_ASPECT) : h * 1.0;
+      A[2] = P ? Math.min(h * 0.74, (w * 0.95) / meta.portrait.width) : h * 1.0;
       A[3] = turn.y;
       B[0] = turn.x;
       break;
@@ -305,27 +339,27 @@ function xfFor(name, t, P) {
       break;
     case 'india':
       A[1] = P ? h * 0.04 : -h * 0.01;
-      A[2] = Math.min(h * 0.84, (w * 0.92) / (indiaGeo?.aspect || 0.9));
+      A[2] = Math.min(h * 0.84, (w * 0.92) / meta.india.aspect);
       break;
     case 'experience':
-      if (P) { A[1] = h * 0.3; A[2] = w * 0.98; A[3] = -0.12; }
+      if (P) { A[1] += h * 0.3; A[2] = w * 0.98; A[3] = -0.12; }
       else { A[0] = w * 0.25; A[2] = Math.min(w * 0.47, h * 1.5); A[3] = -0.2 + Math.sin(t * 0.35) * 0.06; B[0] = 0.06; }
       break;
     case 'approach':
-      if (P) { A[1] = h * 0.05; A[2] = h * 1.05; B[1] = 1.15; B[2] = 0.7; }
-      else { A[0] = -w * 0.2; A[2] = h * 1.45; B[1] = 1.0; B[2] = 0.9; }
+      if (P) { A[1] += h * 0.31; A[2] = w * 1.35; B[1] = 0.32; }
+      else { A[0] = -w * 0.25; A[2] = h * 1.4; B[1] = 1.12; }
       B[0] = t * 0.35;
       break;
     case 'work':
-      A[1] = h * 0.03;
-      A[2] = P ? h * 0.9 : w * 1.05;
+      A[1] = P ? 0 : h * 0.03;
+      A[2] = P ? w * 1.7 : w * 1.05;
       B[0] = t * 0.22;
-      B[1] = P ? 1.3 : 0.1;
-      B[2] = 0.42;
+      B[1] = 0.1;
+      B[2] = P ? 0.35 : 0.5;
       break;
     case 'recognition':
-      if (P) { A[1] = h * 0.32; A[2] = Math.min(h * 0.18, (w * 0.6) / textAspect); B[2] = 0.5; }
-      else { A[0] = w * 0.27; A[2] = Math.min(h * 0.52, (w * 0.34) / textAspect); }
+      if (P) { A[1] += h * 0.31; A[2] = Math.min(h * 0.2, (w * 0.62) / meta.fourth.aspect); }
+      else { A[0] = w * 0.27; A[2] = Math.min(h * 0.52, (w * 0.34) / meta.fourth.aspect); }
       A[3] = Math.sin(t * 0.5) * 0.2;
       break;
     case 'contact':
@@ -337,7 +371,6 @@ function xfFor(name, t, P) {
 }
 
 const workSec = $('.work');
-const workSticky = $('.work__sticky');
 const closing = $('.work__closing');
 const workCount = $('.work-count');
 let work = { top: 0, h: 1, startX: 0, endX: 0, centers: [] };
@@ -348,20 +381,12 @@ function layoutWork() {
   const trackW = track.scrollWidth;
   const startX = vw * (isPortrait() ? 0.08 : 0.42);
   const endX = -trackW - vw * 0.02;
-  const dist = startX - endX;
-  workSec.style.height = `${Math.round(dist / 0.86 + vh)}px`;
-  work = {
-    startX, endX,
-    centers: $$('[role="listitem"]', track).map((li) => li.offsetLeft + li.offsetWidth / 2),
-  };
+  workSec.style.height = `${Math.round((startX - endX) / 0.86 + vh)}px`;
+  work = { startX, endX, centers: $$('[role="listitem"]', track).map((li) => li.offsetLeft + li.offsetWidth / 2) };
 }
 
-function toWorld(px, py) {
-  return [(px - innerWidth / 2) * view.pxToWorld, -(py - innerHeight / 2) * view.pxToWorld];
-}
-function toScreen(wx, wy) {
-  return [innerWidth / 2 + wx / view.pxToWorld, innerHeight / 2 - wy / view.pxToWorld];
-}
+const toWorld = (px, py) => [(px - innerWidth / 2) * view.pxToWorld, -(py - innerHeight / 2) * view.pxToWorld];
+const toScreen = (wx, wy) => [innerWidth / 2 + wx / view.pxToWorld, innerHeight / 2 - wy / view.pxToWorld];
 
 function layout() {
   const vh = innerHeight;
@@ -389,34 +414,32 @@ function layout() {
   work.top = ws.top;
   work.h = ws.h;
 
-  // contact outline around the email, as seen when the page is scrolled to the end
+  // frame of dots around the email, as seen when the page is scrolled to the end
   const email = $('.contact__email');
   const contact = stops[stops.length - 1];
   const er = email.getBoundingClientRect();
-  const cTop = contact.top;
-  const holdScroll = Math.min(maxScroll, cTop);
-  const ex = er.left + er.width / 2;
-  const ey = er.top + scrollY - holdScroll + er.height / 2;
-  outlineC = toWorld(ex, ey);
+  const holdScroll = Math.min(maxScroll, contact.top);
+  outlineC = toWorld(er.left + er.width / 2, er.top + scrollY - holdScroll + er.height / 2);
   if (field) {
-    const padX = Math.max(er.width * 0.08, 40), padY = Math.max(er.height * 1.5, 70);
+    // keep the frame inside the screen on narrow phones
+    const padX = Math.max(10, Math.min(Math.max(er.width * 0.08, 40), (innerWidth - er.width) / 2 - 14));
+    const padY = Math.max(er.height * 1.6, 72);
     field.setShape(7, Shapes.outline(field.N, (er.width + padX * 2) * view.pxToWorld, (er.height + padY * 2) * view.pxToWorld));
   }
 
-  // India marker and globe ring follow the particle layout
-  if (indiaGeo) {
-    const [A] = xfFor('india', 0, P);
-    const [bx, by] = Shapes.indiaBhopal(indiaGeo);
-    const [mx, my] = toScreen(bx * A[2] + A[0], by * A[2] + A[1]);
-    const pin = $('.pin--india');
-    pin.style.setProperty('--mx', `${mx}px`);
-    pin.style.setProperty('--my', `${my}px`);
-  }
+  // the Bhopal marker and the globe's ring of words follow the dot layout
+  const [I] = xfFor('india', 0, P);
+  const [bx, by] = meta.india.bhopal;
+  const [mx, my] = toScreen(bx * I[2] + I[0], by * I[2] + I[1]);
+  const pin = $('.pin--india');
+  pin.style.setProperty('--mx', `${mx}px`);
+  pin.style.setProperty('--my', `${my}px`);
   const [G] = xfFor('globe', 0, P);
-  const globePx = G[2] / view.pxToWorld;
-  $('.pin--globe').style.setProperty('--ring-size', `${((globePx / 2) * 1.14) / 0.38}px`);
+  $('.pin--globe').style.setProperty('--ring-size', `${((G[2] / view.pxToWorld / 2) * 1.14) / 0.38}px`);
   window.lenis?.resize();
+  updateScrollbar?.();
 }
+let updateScrollbar = null;
 
 /* ---------------------------------------------------------------- frame loop */
 const pins = $$('[data-pin]');
@@ -426,6 +449,7 @@ const vCache = new Map();
 let lastScroll = 0;
 let formStart = null;
 let form = reduced ? 1 : 0;
+let scrollTurb = 0;
 
 function setV(el, v) {
   const prev = vCache.get(el);
@@ -450,21 +474,27 @@ function frame(now) {
   const t = now / 1000;
   const P = isPortrait();
 
-  // pointer smoothing
-  if (performance.now() - pointer.last > (coarse ? 700 : 4000)) pointer.onTarget = 0;
-  pointer.sx = lerp(pointer.sx, pointer.x, 0.18);
-  pointer.sy = lerp(pointer.sy, pointer.y, 0.18);
-  pointer.on = lerp(pointer.on, pointer.onTarget, 0.06);
+  // the portrait turns slowly towards the pointer
   const nx = (pointer.x / innerWidth) * 2 - 1, ny = (pointer.y / innerHeight) * 2 - 1;
-  turn.y = lerp(turn.y, (reduced ? 0 : nx * 0.17 + Math.sin(t * 0.3) * 0.04), 0.04);
-  turn.x = lerp(turn.x, (reduced ? 0 : ny * 0.09), 0.04);
-  if (customCursor) dot.style.transform = `translate3d(${pointer.sx}px, ${pointer.sy}px, 0)`;
+  turn.y = lerp(turn.y, reduced ? 0 : nx * 0.17 + Math.sin(t * 0.3) * 0.04, 0.04);
+  turn.x = lerp(turn.x, reduced ? 0 : ny * 0.09, 0.04);
+
+  // light: over the cursor and raised towards the viewer, so it rakes across surfaces
+  const [lx, ly] = pointer.active ? toWorld(pointer.x, pointer.y) : [-view.w * 0.32, view.h * 0.34];
+  const lz = pointer.active ? 2.0 : 2.4;
+  const k = light.ready ? 0.12 : 1;
+  light.x = lerp(light.x, lx, k);
+  light.y = lerp(light.y, ly, k);
+  light.z = lerp(light.z, lz, k);
+  light.ready = true;
+
+  // scroll speed roughens the dots a little, then they settle
+  scrollTurb = lerp(scrollTurb, clamp(Math.abs(window.lenis?.velocity || 0) / 45), 0.08);
 
   if (stops.length) {
     const st = stateAt(s);
     const A = stops[st.a], B = stops[st.b];
 
-    // overlays
     const vis = {};
     if (st.a === st.b) vis[A.name] = 1;
     else {
@@ -474,36 +504,39 @@ function frame(now) {
     for (const el of pins) setV(el, vis[el.dataset.pin] || 0);
     setV(approach, P ? 1 : vis.approach || 0);
 
-    // work track
+    // horizontal project reel
     const p = clamp((s - work.top) / Math.max(work.h - innerHeight, 1));
-    const prog = clamp(p / 0.86);
-    const x = lerp(work.startX, work.endX, prog);
+    const x = lerp(work.startX, work.endX, clamp(p / 0.86));
     track.style.transform = `translate3d(${x.toFixed(1)}px, 0, 0)`;
     if (p > 0.885) track.setAttribute('data-exiting', 'true'); else track.removeAttribute('data-exiting');
     closing.setAttribute('data-active', p > 0.9 ? 'true' : 'false');
     let best = 0, bestD = Infinity;
     work.centers.forEach((c, i) => { const d = Math.abs(x + c - innerWidth / 2); if (d < bestD) { bestD = d; best = i; } });
-    workCount.textContent = String(best + 1).padStart(2, '0');
+    workCount.textContent = pad2(best + 1);
 
-    // particles
     if (field) {
       if (formStart !== null && form < 1) form = clamp((now - formStart) / 2800);
       const from = SHAPE_OF[A.name], to = SHAPE_OF[B.name];
-      const [pw, pwy] = toWorld(pointer.sx, pointer.sy);
+      const drift = (stop) => (P && FLOW.has(stop.name) && s > stop.y0 ? (s - stop.y0) * view.pxToWorld : 0);
       field.render({
         from, to, t: st.t,
-        fromXf: xfFor(A.name, t, P),
-        toXf: xfFor(B.name, t, P),
+        fracFrom: fracFor(A.name),
+        fracTo: fracFor(B.name),
+        jitFrom: JITTER[A.name],
+        jitTo: JITTER[B.name],
+        fromXf: xfFor(A.name, t, P, drift(A)),
+        toXf: xfFor(B.name, t, P, drift(B)),
         time: reduced ? 0 : t,
         form,
         turb: reduced ? 0 : from === to ? 0.04 : 0.3,
-        pointer: [pw, pwy],
-        pointerOn: reduced ? 0 : pointer.on,
+        scroll: reduced ? 0 : scrollTurb,
+        light: [light.x, light.y, light.z],
+        lightOn: 1,
       });
     }
   }
 
-  // header hides on the way down, returns on the way up
+  // the top bar hides on the way down and returns on the way up
   if (Math.abs(s - lastScroll) > 3) {
     topbar.setAttribute('data-hidden', s > lastScroll && s > innerHeight * 0.6 ? 'true' : 'false');
     lastScroll = s;
@@ -513,63 +546,82 @@ function frame(now) {
 }
 
 /* ---------------------------------------------------------------- boot */
-const loadImage = (src) => new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = src; });
 const withTimeout = (p, ms) => Promise.race([p, new Promise((r) => setTimeout(r, ms))]);
 
 async function boot() {
-  const countEl = $('.preloader__count');
   const pre = $('.preloader');
-  requestAnimationFrame(() => countEl.setAttribute('data-entered', 'true'));
+  const countEl = $('.preloader__count');
+  const ring = $('.preloader__ring');
+  const RING_DOTS = 28;
+  ring.innerHTML = Array.from({ length: RING_DOTS }, (_, i) => {
+    const a = (i / RING_DOTS) * Math.PI * 2 - Math.PI / 2;
+    return `<circle cx="${(Math.cos(a) * 44).toFixed(2)}" cy="${(Math.sin(a) * 44).toFixed(2)}" r="1.9"/>`;
+  }).join('');
+  const ringDots = $$('circle', ring);
 
   let loaded = 0;
-  const total = 4;
+  const total = 7;
   const tick = (p) => p.then((v) => { loaded++; return v; });
   const started = performance.now();
   let shown = 0;
   let done = false;
-
+  let lastStep = started;
   const counter = new Promise((resolve) => {
     const step = () => {
-      const target = (loaded / total) * 100;
-      const minTime = clamp((performance.now() - started) / 1300) * 100;
-      shown = Math.min(lerp(shown, Math.min(target, minTime), 0.12) + 0.4, Math.min(target, minTime));
+      const now = performance.now();
+      const dt = (now - lastStep) / 1000;
+      lastStep = now;
+      // time based, so a throttled tab still finishes at the same pace
+      const target = Math.min((loaded / total) * 100, clamp((now - started) / 1300) * 100);
+      shown = Math.min(shown + (target - shown) * (1 - Math.exp(-dt * 7)) + dt * 25, target);
       countEl.textContent = String(Math.round(shown)).padStart(3, '0');
+      const lit = Math.round((shown / 100) * RING_DOTS);
+      ringDots.forEach((c, i) => c.classList.toggle('on', i < lit));
       if (done && shown >= 99.5) { countEl.textContent = '100'; resolve(); return; }
       requestAnimationFrame(step);
     };
     step();
   });
 
-  const [img, geo] = await Promise.all([
-    tick(loadImage('assets/img/portrait-particles.png')),
-    tick(fetch('assets/data/india.json').then((r) => r.json())),
-    tick(withTimeout(document.fonts.ready, 2500)),
-    tick(withTimeout(document.fonts.load('italic 400 100px "Instrument Serif"'), 2500).catch(() => {})),
-  ]);
-  indiaGeo = geo;
+  const small = coarse || Math.min(innerWidth, innerHeight) < 600;
+  let shapes = null;
+  try {
+    const manifest = await tick(fetch('assets/data/shapes.json').then((r) => r.json()));
+    const N = small ? manifest.tier1 : manifest.count;
+    meta = manifest.shapes;
+    const names = ['portrait', 'india', 'ship', 'fourth'];
+    const [loadedShapes] = await Promise.all([
+      Promise.all(names.map((n) => tick(Shapes.loadShape(`assets/data/${manifest.shapes[n].file}`, N)))),
+      tick(withTimeout(document.fonts.ready, 2500)),
+      tick(withTimeout(document.fonts.load('italic 400 100px "Instrument Serif"'), 2500).catch(() => {})),
+    ]);
+    shapes = { N, list: loadedShapes };
+  } catch (err) {
+    console.warn('Shapes unavailable:', err);
+    loaded = total;
+  }
 
   try {
-    const N = coarse || Math.min(innerWidth, innerHeight) < 600 ? 11000 : 24000;
+    if (!shapes) throw new Error('no shapes');
+    const { N, list: [portrait, india, ship, fourth] } = shapes;
     field = new ParticleField($('#particles'), { count: N });
     view = field.view;
-    field.setShape(0, Shapes.portrait(img, N));
-    field.setShape(1, Shapes.globe(N));
-    field.setShape(2, Shapes.india(geo, N));
-    field.setShape(3, Shapes.ship(N));
+    field.setShape(0, portrait);
+    field.setShape(1, Shapes.globe(N, Math.min(N, DOTS.globe)));
+    field.setShape(2, india);
+    field.setShape(3, ship);
     field.setShape(4, Shapes.helix(N));
     field.setShape(5, Shapes.coil(N));
-    const txt = Shapes.text('4th', 'italic 400 460px "Instrument Serif", Georgia, serif', N);
-    textAspect = txt.aspect;
-    field.setShape(6, txt);
+    field.setShape(6, fourth);
   } catch (err) {
-    console.warn('Particles disabled:', err);
+    console.warn('Dot field disabled:', err);
     field = null;
     document.body.classList.add('no-webgl');
   }
 
-  // Smooth scrolling
   if (window.Lenis) {
     window.lenis = new window.Lenis({ autoRaf: false, anchors: true, allowNestedScroll: true, stopInertiaOnNavigate: true });
+    updateScrollbar = initScrollbar(window.lenis) || null;
   }
 
   layout();

@@ -5,3 +5,6 @@
 .DS_Store
 Thumbs.db
 .vscode/
+
+# raw 3D scans stay on this computer (face data); only the generated dot files are published
+scans/
