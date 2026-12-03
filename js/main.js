@@ -4,6 +4,7 @@ import { ParticleField } from './particles.js';
 import { initCursor } from './cursor.js';
 import { glassify, lensFilter, lensSupported } from './glass.js';
 import { initScrollbar } from './scrollbar.js';
+import { initSnap } from './snap.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -423,6 +424,23 @@ function layout() {
   work.top = ws.top;
   work.h = ws.h;
 
+  // resting points for snap scrolling (wide screens only; on phones the text runs longer than
+  // the screen, so the page scrolls freely)
+  snapPoints = [];
+  if (!P) {
+    const at = Object.fromEntries(stops.map((st) => [st.name, st]));
+    const mid = (st) => (st.y0 + Math.min(st.y1, maxScroll)) / 2;
+    snapPoints.push(0, at.statement.top, mid(at.globe), mid(at.india), at.experience.top, at.approach.top);
+    // each project card centred in the reel, then the closing line
+    const span = Math.max(work.h - vh, 1);
+    for (const c of work.centers) {
+      const prog = (work.startX - (innerWidth / 2 - c)) / (work.startX - work.endX);
+      if (prog >= 0 && prog <= 1) snapPoints.push(work.top + prog * 0.86 * span);
+    }
+    snapPoints.push(work.top + 0.94 * span);
+    snapPoints.push(at.recognition.top + Math.max(0, at.recognition.h - vh) / 2, maxScroll);
+  }
+
   // frame of dots around the email, as seen when the page is scrolled to the end
   const email = $('.contact__email');
   const contact = stops[stops.length - 1];
@@ -456,6 +474,7 @@ function layout() {
   updateScrollbar?.();
 }
 let updateScrollbar = null;
+let snapPoints = [];
 
 /* ---------------------------------------------------------------- frame loop */
 const pins = $$('[data-pin]');
@@ -638,6 +657,7 @@ async function boot() {
   if (window.Lenis) {
     window.lenis = new window.Lenis({ autoRaf: false, anchors: true, allowNestedScroll: true, stopInertiaOnNavigate: true });
     updateScrollbar = initScrollbar(window.lenis) || null;
+    if (!coarse && !reduced) initSnap(window.lenis, () => snapPoints);
   }
 
   layout();
