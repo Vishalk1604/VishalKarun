@@ -309,7 +309,7 @@ body[data-preloading='true'] .scrollbar { opacity: 0; visibility: hidden; }
 @keyframes nudge { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(5px); } }
 
 /* ---------- about ---------- */
-.statement { height: 100svh; display: flex; align-items: center; }
+.statement { position: relative; height: 100svh; display: flex; align-items: center; }
 .statement .col, .experience .col, .recognition .col, .approach__copy { text-shadow: 0 0 24px var(--bg); }
 
 .spacer { height: 125svh; }
@@ -404,8 +404,120 @@ body[data-preloading='true'] .scrollbar { opacity: 0; visibility: hidden; }
 .certs li::before { content: ''; position: absolute; left: 0; top: 0.68em; width: 6px; height: 6px; border-radius: 50%; border: 1px solid var(--accent); }
 
 /* ---------- contact ---------- */
-.contact { position: relative; height: 100svh; display: flex; align-items: center; justify-content: center; }
-.contact__copy { display: flex; flex-direction: column; align-items: center; gap: var(--s-4); text-align: center; }
+.contact {
+  position: relative; height: 100svh;
+  display: grid; grid-template-columns: minmax(0, 21vw) auto; column-gap: 7vw;
+  justify-content: center; align-items: center;
+  --t-display: clamp(22px, 3.7vw, 72px);
+}
+.contact__copy { display: flex; flex-direction: column; align-items: flex-start; gap: var(--s-4); text-align: left; }
+
+/* the photo: a cut-out in warm greyscale on the card surface, screened with fine dots like the
+   field behind it, framed in hairlines; it warms back into colour on hover */
+.contact__photo { position: relative; margin: 0; --box-pad: 14px; }
+.photo {
+  position: relative; aspect-ratio: 4 / 5; overflow: hidden;
+  background-color: var(--surface);
+  background-image:
+    radial-gradient(120% 80% at 50% 100%, rgba(255, 143, 60, 0.14), transparent 60%),
+    radial-gradient(circle, rgba(241, 237, 230, 0.09) 0.8px, transparent 1.3px);
+  background-size: 100% 100%, 12px 12px;
+  background-position: 0 0, 6px 6px;
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.photo img {
+  position: absolute; left: 50%; bottom: 0; width: 103%; max-width: none; height: auto;
+  transform: translateX(-50%);
+  filter: grayscale(1) sepia(0.14) contrast(1.12) brightness(1.04);
+  -webkit-mask-image: linear-gradient(to bottom, #000 70%, transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 70%, transparent 100%);
+  transition: filter 1.2s var(--ease), transform 1.6s var(--ease);
+}
+.photo::after {
+  content: ''; position: absolute; inset: 0; pointer-events: none;
+  background-image: radial-gradient(circle, transparent 0.7px, rgba(29, 27, 30, 0.34) 1.1px);
+  background-size: 3px 3px;
+  transition: opacity 1.2s var(--ease);
+}
+.contact__photo:hover .photo img { filter: grayscale(0.15) sepia(0.05) contrast(1.06) brightness(1.06); transform: translateX(-50%) scale(1.02); }
+.contact__photo:hover .photo::after { opacity: 0.45; }
+.contact__photo figcaption { display: flex; justify-content: space-between; gap: var(--s-3); margin-top: var(--s-3); }
+
+/* ---------- drafting layer: guides, section rules, offset frames ---------- */
+.guides { position: fixed; inset: 0; z-index: 0; pointer-events: none; }
+.guides i { position: absolute; top: 0; bottom: 0; width: 1px; background: rgba(241, 237, 230, 0.05); }
+.guides i:first-child { left: var(--gutter); }
+.guides i:last-child { right: var(--gutter); }
+body[data-preloading='true'] .guides { opacity: 0; }
+
+/* a numbered hairline across the top of each section; its "+" ends sit on the guides */
+.rule {
+  position: absolute; z-index: 1; top: 0; pointer-events: none;
+  left: calc(50% - 50vw + var(--gutter)); right: calc(50% - 50vw + var(--gutter));
+  height: 1px; background: var(--line);
+  transform: scaleX(0); transform-origin: left; transition: transform 1.4s var(--ease);
+}
+.rule.is-visible { transform: none; }
+.rule::before, .rule::after {
+  content: ''; position: absolute; top: -6px; width: 13px; height: 13px;
+  background:
+    linear-gradient(var(--line-2), var(--line-2)) center / 1px 100% no-repeat,
+    linear-gradient(var(--line-2), var(--line-2)) center / 100% 1px no-repeat;
+}
+.rule::before { left: -6px; }
+.rule::after { right: -6px; }
+.rule span { position: absolute; right: 0; top: 10px; color: var(--muted); opacity: 0.8; }
+
+/* corner brackets around a block, with a faint rectangle offset behind them */
+.boxed { position: relative; --box-pad: 22px; --box-off: 10px; --tick: 12px; --tick-c: rgba(241, 237, 230, 0.34); }
+.boxed::before, .boxed::after { content: ''; position: absolute; inset: calc(var(--box-pad) * -1); pointer-events: none; transition: opacity 1.2s var(--ease) 0.2s, transform 1.4s var(--ease) 0.2s; }
+.boxed::before { border: 1px solid rgba(241, 237, 230, 0.07); transform: translate(var(--box-off), var(--box-off)); }
+.boxed::after {
+  background:
+    linear-gradient(var(--tick-c), var(--tick-c)) top left / var(--tick) 1px,
+    linear-gradient(var(--tick-c), var(--tick-c)) top left / 1px var(--tick),
+    linear-gradient(var(--tick-c), var(--tick-c)) top right / var(--tick) 1px,
+    linear-gradient(var(--tick-c), var(--tick-c)) top right / 1px var(--tick),
+    linear-gradient(var(--tick-c), var(--tick-c)) bottom left / var(--tick) 1px,
+    linear-gradient(var(--tick-c), var(--tick-c)) bottom left / 1px var(--tick),
+    linear-gradient(var(--tick-c), var(--tick-c)) bottom right / var(--tick) 1px,
+    linear-gradient(var(--tick-c), var(--tick-c)) bottom right / 1px var(--tick);
+  background-repeat: no-repeat;
+}
+.js .boxed:not(.is-visible)::before { opacity: 0; transform: translate(0, 0); }
+.js .boxed:not(.is-visible)::after { opacity: 0; transform: scale(1.04); }
+/* the photo gets a second, solid offset outline */
+.boxed--double::before { border-color: rgba(241, 237, 230, 0.12); }
+
+/* hero: a viewfinder around the portrait, like a figure plate */
+.viewfinder {
+  position: absolute; z-index: 0; pointer-events: none;
+  left: 50%; top: 13svh; bottom: 9svh; width: min(84svh, 60vw); transform: translateX(-50%);
+  --tick: 18px; --tick-c: rgba(241, 237, 230, 0.3);
+  background:
+    linear-gradient(var(--tick-c), var(--tick-c)) top left / var(--tick) 1px,
+    linear-gradient(var(--tick-c), var(--tick-c)) top left / 1px var(--tick),
+    linear-gradient(var(--tick-c), var(--tick-c)) top right / var(--tick) 1px,
+    linear-gradient(var(--tick-c), var(--tick-c)) top right / 1px var(--tick),
+    linear-gradient(var(--tick-c), var(--tick-c)) bottom left / var(--tick) 1px,
+    linear-gradient(var(--tick-c), var(--tick-c)) bottom left / 1px var(--tick),
+    linear-gradient(var(--tick-c), var(--tick-c)) bottom right / var(--tick) 1px,
+    linear-gradient(var(--tick-c), var(--tick-c)) bottom right / 1px var(--tick);
+  background-repeat: no-repeat;
+  opacity: 0; transition: opacity 1.6s var(--ease) 1.2s;
+}
+body[data-preloading='false'] .viewfinder { opacity: 1; }
+.viewfinder span { position: absolute; color: var(--muted); }
+.viewfinder__tl { top: -1.9em; left: 0; }
+.viewfinder__br { bottom: -1.9em; right: 0; }
+
+/* a small location tag, drawn like a callout on a technical drawing */
+.spec {
+  position: absolute; right: 0; bottom: 11svh; z-index: 1; pointer-events: none;
+  display: grid; gap: 2px; padding: 10px 14px 10px 16px;
+  border: 1px solid var(--line); background: rgba(29, 27, 30, 0.5);
+}
+.spec::before { content: ''; position: absolute; left: -1px; top: -1px; bottom: -1px; width: 2px; background: var(--accent); opacity: 0.8; }
 .contact__email { text-decoration: none; white-space: nowrap; font-variant-ligatures: none; transition: color 0.3s; }
 .contact__email:hover { color: var(--accent); }
 .contact__email .ch { display: inline-block; white-space: pre; transition: transform 0.5s var(--ease); transition-delay: calc(var(--i, 0) * 14ms); }
@@ -467,10 +579,22 @@ body[data-preloading='true'] .scrollbar { opacity: 0; visibility: hidden; }
   .certs { grid-template-columns: 1fr; }
   .footer { justify-content: center; text-align: center; }
   .pin__label { left: auto; right: var(--gutter); top: calc(var(--my, 50%) + 40px); text-align: right; }
+  .contact {
+    height: auto; min-height: 100svh; padding: 16svh 0 18svh;
+    grid-template-columns: 1fr; row-gap: clamp(64px, 11svh, 110px); justify-items: center; align-content: center;
+    --t-display: clamp(20px, 6.2vw, 60px);
+  }
+  .contact__photo { width: min(52vw, 260px); }
+  .contact__copy { align-items: center; text-align: center; }
+  .contact .kicker { justify-content: center; }
+  .boxed { --box-pad: 12px; --box-off: 6px; }
+  .viewfinder { width: 80vw; top: 20svh; bottom: 24svh; }
+  .spec { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .split .word, .blur-anim .char, .js .reveal { transition: none; transform: none; filter: none; opacity: 1; }
   .ring, .pulse, .status-dot, .hero__scroll span, .preloader__ring { animation: none; }
   .kicker > span:first-child::after { transition: none; transform: none; }
+  .rule, .boxed::before, .boxed::after { transition: none; }
 }

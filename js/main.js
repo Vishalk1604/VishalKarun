@@ -80,6 +80,15 @@ $$('.blur-anim').forEach((el) => splitChars(el));
 splitChars($('.contact__email'), 'ch');
 $$('main section').forEach((sec) => $$('.reveal', sec).forEach((el, i) => el.style.setProperty('--anim-delay', `${0.12 + i * 0.09}s`)));
 
+/* drafting layer: a numbered hairline across the top of each section */
+$$('[data-rule]').forEach((sec) => {
+  const rule = document.createElement('div');
+  rule.className = 'rule';
+  rule.setAttribute('aria-hidden', 'true');
+  rule.innerHTML = `<span class="label">${esc(sec.dataset.rule)}</span>`;
+  sec.prepend(rule);
+});
+
 /* ---------------------------------------------------------------- project covers */
 function rng(seed) {
   return () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
@@ -422,8 +431,15 @@ function layout() {
   outlineC = toWorld(er.left + er.width / 2, er.top + scrollY - holdScroll + er.height / 2);
   if (field) {
     // keep the frame inside the screen on narrow phones
-    const padX = Math.max(10, Math.min(Math.max(er.width * 0.08, 40), (innerWidth - er.width) / 2 - 14));
-    const padY = Math.max(er.height * 1.6, 72);
+    // room on each side: the screen edge on the right, the photo (or the screen edge) on the left
+    const pr = $('.contact__photo')?.getBoundingClientRect();
+    const besidePhoto = pr && pr.right < er.left;
+    const roomLeft = er.left - (besidePhoto ? pr.right + 18 : 14);
+    const roomRight = innerWidth - er.right - 14;
+    const padX = Math.max(10, Math.min(Math.max(er.width * 0.08, 40), roomLeft, roomRight));
+    // on phones the photo sits above the email: keep the frame clear of it
+    const above = pr && !besidePhoto && pr.bottom < er.top ? er.top - pr.bottom - 16 : Infinity;
+    const padY = Math.max(16, Math.min(Math.max(er.height * 1.6, 72), above));
     field.setShape(7, Shapes.outline(field.N, (er.width + padX * 2) * view.pxToWorld, (er.height + padY * 2) * view.pxToWorld));
   }
 
@@ -635,7 +651,7 @@ async function boot() {
   $('.scene').classList.add('is-ready');
   formStart = performance.now();
   $$('.hero .blur-anim').forEach((el) => el.classList.add('is-visible'));
-  setTimeout(() => $$('.split, .blur-anim, .reveal').forEach((el) => { if (!el.classList.contains('is-visible')) io.observe(el); }), 250);
+  setTimeout(() => $$('.split, .blur-anim, .reveal, .rule, .boxed').forEach((el) => { if (!el.classList.contains('is-visible')) io.observe(el); }), 250);
 
   let rt;
   const relayout = () => { clearTimeout(rt); rt = setTimeout(layout, 120); };
