@@ -48,6 +48,8 @@
 
   <!-- Dot field + cursor -->
   <div class="scene" aria-hidden="true"><canvas id="particles"></canvas></div>
+  <!-- drafting layer: hairline guides on the page margins -->
+  <div class="guides" aria-hidden="true"><i></i><i></i></div>
   <div class="cursor" aria-hidden="true"><canvas class="cursor__trail"></canvas><div class="cursor__head"></div></div>
 
   <header class="topbar">
@@ -94,6 +96,10 @@
   <main id="main" class="content">
     <!-- Hero -->
     <section class="hero" id="top" data-stop="hero">
+      <div class="viewfinder" aria-hidden="true">
+        <span class="label viewfinder__tl">Fig. 01 · Portrait</span>
+        <span class="label viewfinder__br">Stippled · 28,000 dots</span>
+      </div>
       <div class="hero__row">
         <h1 class="lead blur-anim">Vishal Karun</h1>
         <p class="lead blur-anim" style="--anim-delay:.25s">Full-Stack Developer</p>
@@ -105,8 +111,8 @@
     </section>
 
     <!-- 01 About -->
-    <section class="statement wrap" data-stop="statement" aria-labelledby="about-title">
-      <div class="col col--left stack">
+    <section class="statement wrap" data-stop="statement" data-rule="01 · About" aria-labelledby="about-title">
+      <div class="col col--left stack boxed">
         <p class="kicker blur-anim" id="about-title"><span>01</span>About</p>
         <p class="lead split">I build web apps end to end: schema, API, interface and the motion in between. Lately that meant shipping software inside a <em>defence shipyard</em>, and an app that finds the deadlines hiding in your inbox.</p>
         <p class="label muted split" style="--anim-delay:.3s">B.Tech CSE (AI &amp; ML) · VIT Bhopal<br>2024 – 2028 · CGPA 8.12</p>
@@ -118,9 +124,10 @@
     <section class="spacer" data-stop="india" aria-label="Based in Bhopal, India"></section>
 
     <!-- 02 Experience -->
-    <section class="experience" id="experience" data-stop="experience" aria-labelledby="exp-title">
+    <section class="experience" id="experience" data-stop="experience" data-rule="02 · Experience" aria-labelledby="exp-title">
       <div class="experience__sticky wrap">
-        <div class="col col--left stack">
+        <div class="spec" aria-hidden="true"><span class="label">18.96° N · 72.84° E</span><span class="label muted">Mazagon, Mumbai</span></div>
+        <div class="col col--left stack boxed">
           <p class="kicker blur-anim"><span>02</span>Experience</p>
           <div class="stack stack--tight">
             <h2 class="lead split" id="exp-title">Mazagon Dock Shipbuilders</h2>
@@ -146,9 +153,9 @@
     </section>
 
     <!-- 03 Approach -->
-    <section class="approach" data-stop="approach" aria-labelledby="approach-title">
+    <section class="approach" data-stop="approach" data-rule="03 · Approach" aria-labelledby="approach-title">
       <div class="approach__sticky wrap">
-        <div class="col col--right stack approach__copy">
+        <div class="col col--right stack approach__copy boxed">
           <p class="kicker is-visible" id="approach-title"><span>03</span>Approach</p>
           <p class="lead">I care about the parts nobody sees first: tests that run on every push, security that holds without a cloud, and interfaces people can use <em>without training.</em></p>
           <dl class="toolkit">
@@ -164,7 +171,7 @@
     </section>
 
     <!-- 04 Work -->
-    <section class="work" id="work" data-stop="work" aria-label="Selected work">
+    <section class="work" id="work" data-stop="work" data-rule="04 · Selected work" aria-label="Selected work">
       <div class="work__sticky">
         <div class="work__track" role="list"></div>
         <p class="work__closing lead">And still building plenty more. <a href="https://github.com/Vishalk1604" target="_blank" rel="noopener">See everything on GitHub ↗</a></p>
@@ -172,8 +179,8 @@
     </section>
 
     <!-- 05 Recognition -->
-    <section class="recognition wrap" id="recognition" data-stop="recognition" aria-labelledby="rec-title">
-      <div class="col col--left stack">
+    <section class="recognition wrap" id="recognition" data-stop="recognition" data-rule="05 · Recognition" aria-labelledby="rec-title">
+      <div class="col col--left stack boxed">
         <p class="kicker blur-anim" id="rec-title"><span>05</span>Recognition</p>
         <ol class="awards">
           <li class="reveal">
@@ -209,9 +216,15 @@
     </section>
 
     <!-- 06 Contact -->
-    <section class="contact wrap" id="contact" data-stop="contact" aria-labelledby="contact-title">
+    <section class="contact wrap" id="contact" data-stop="contact" data-rule="06 · Contact" aria-labelledby="contact-title">
+      <figure class="contact__photo boxed boxed--double">
+        <div class="photo">
+          <img src="assets/img/portrait-cutout.webp" alt="Vishal Karun" loading="lazy" decoding="async">
+        </div>
+        <figcaption class="label"><span>Vishal Karun</span><span class="muted">Bhopal, IN</span></figcaption>
+      </figure>
       <div class="contact__copy">
-        <p class="kicker kicker--center blur-anim" id="contact-title"><span>06</span>Contact</p>
+        <p class="kicker blur-anim" id="contact-title"><span>06</span>Contact</p>
         <a class="contact__email display" href="mailto:vishalkarun0205@gmail.com" data-copy="vishalkarun0205@gmail.com">vishalkarun0205@gmail.com</a>
         <p class="body muted split">or find me on <a href="https://www.linkedin.com/in/vishalkarun/" target="_blank" rel="noopener">LinkedIn</a>, <a href="https://github.com/Vishalk1604" target="_blank" rel="noopener">GitHub</a> or grab the <a href="assets/Vishal_Karun_Resume.pdf" target="_blank" rel="noopener">résumé</a></p>
       </div>

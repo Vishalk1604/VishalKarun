@@ -4,6 +4,7 @@ import { ParticleField } from './particles.js';
 import { initCursor } from './cursor.js';
 import { glassify, lensFilter, lensSupported } from './glass.js';
 import { initScrollbar } from './scrollbar.js';
+import { initSnap } from './snap.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -79,6 +80,15 @@ $$('.split').forEach(splitWords);
 $$('.blur-anim').forEach((el) => splitChars(el));
 splitChars($('.contact__email'), 'ch');
 $$('main section').forEach((sec) => $$('.reveal', sec).forEach((el, i) => el.style.setProperty('--anim-delay', `${0.12 + i * 0.09}s`)));
+
+/* drafting layer: a numbered hairline across the top of each section */
+$$('[data-rule]').forEach((sec) => {
+  const rule = document.createElement('div');
+  rule.className = 'rule';
+  rule.setAttribute('aria-hidden', 'true');
+  rule.innerHTML = `<span class="label">${esc(sec.dataset.rule)}</span>`;
+  sec.prepend(rule);
+});
 
 /* ---------------------------------------------------------------- project covers */
 function rng(seed) {
@@ -414,6 +424,23 @@ function layout() {
   work.top = ws.top;
   work.h = ws.h;
 
+  // resting points for snap scrolling (wide screens only; on phones the text runs longer than
+  // the screen, so the page scrolls freely)
+  snapPoints = [];
+  if (!P) {
+    const at = Object.fromEntries(stops.map((st) => [st.name, st]));
+    const mid = (st) => (st.y0 + Math.min(st.y1, maxScroll)) / 2;
+    snapPoints.push(0, at.statement.top, mid(at.globe), mid(at.india), at.experience.top, at.approach.top);
+    // each project card centred in the reel, then the closing line
+    const span = Math.max(work.h - vh, 1);
+    for (const c of work.centers) {
+      const prog = (work.startX - (innerWidth / 2 - c)) / (work.startX - work.endX);
+      if (prog >= 0 && prog <= 1) snapPoints.push(work.top + prog * 0.86 * span);
+    }
+    snapPoints.push(work.top + 0.94 * span);
+    snapPoints.push(at.recognition.top + Math.max(0, at.recognition.h - vh) / 2, maxScroll);
+  }
+
   // frame of dots around the email, as seen when the page is scrolled to the end
   const email = $('.contact__email');
   const contact = stops[stops.length - 1];
@@ -422,8 +449,15 @@ function layout() {
   outlineC = toWorld(er.left + er.width / 2, er.top + scrollY - holdScroll + er.height / 2);
   if (field) {
     // keep the frame inside the screen on narrow phones
-    const padX = Math.max(10, Math.min(Math.max(er.width * 0.08, 40), (innerWidth - er.width) / 2 - 14));
-    const padY = Math.max(er.height * 1.6, 72);
+    // room on each side: the screen edge on the right, the photo (or the screen edge) on the left
+    const pr = $('.contact__photo')?.getBoundingClientRect();
+    const besidePhoto = pr && pr.right < er.left;
+    const roomLeft = er.left - (besidePhoto ? pr.right + 18 : 14);
+    const roomRight = innerWidth - er.right - 14;
+    const padX = Math.max(10, Math.min(Math.max(er.width * 0.08, 40), roomLeft, roomRight));
+    // on phones the photo sits above the email: keep the frame clear of it
+    const above = pr && !besidePhoto && pr.bottom < er.top ? er.top - pr.bottom - 16 : Infinity;
+    const padY = Math.max(16, Math.min(Math.max(er.height * 1.6, 72), above));
     field.setShape(7, Shapes.outline(field.N, (er.width + padX * 2) * view.pxToWorld, (er.height + padY * 2) * view.pxToWorld));
   }
 
@@ -440,6 +474,7 @@ function layout() {
   updateScrollbar?.();
 }
 let updateScrollbar = null;
+let snapPoints = [];
 
 /* ---------------------------------------------------------------- frame loop */
 const pins = $$('[data-pin]');
@@ -622,6 +657,7 @@ async function boot() {
   if (window.Lenis) {
     window.lenis = new window.Lenis({ autoRaf: false, anchors: true, allowNestedScroll: true, stopInertiaOnNavigate: true });
     updateScrollbar = initScrollbar(window.lenis) || null;
+    if (!coarse && !reduced) initSnap(window.lenis, () => snapPoints);
   }
 
   layout();
@@ -635,7 +671,7 @@ async function boot() {
   $('.scene').classList.add('is-ready');
   formStart = performance.now();
   $$('.hero .blur-anim').forEach((el) => el.classList.add('is-visible'));
-  setTimeout(() => $$('.split, .blur-anim, .reveal').forEach((el) => { if (!el.classList.contains('is-visible')) io.observe(el); }), 250);
+  setTimeout(() => $$('.split, .blur-anim, .reveal, .rule, .boxed').forEach((el) => { if (!el.classList.contains('is-visible')) io.observe(el); }), 250);
 
   let rt;
   const relayout = () => { clearTimeout(rt); rt = setTimeout(layout, 120); };
