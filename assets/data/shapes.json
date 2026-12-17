@@ -4,8 +4,8 @@
   "shapes": {
     "portrait": {
       "file": "portrait.bin",
-      "visible": 32000,
-      "tier1": 14000
+      "visible": 28000,
+      "tier1": 12000
     },
     "india": {
       "file": "india.bin",

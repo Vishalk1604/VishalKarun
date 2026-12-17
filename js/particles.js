@@ -107,18 +107,27 @@ void main() {
     float sheen = pow(max(dot(n, normalize(overhead + eye)), 0.), 18.);
     float rim = pow(max(dot(n, vec3(0.82, 0.56, -0.11)), 0.), 4.);
     float bounce = pow(max(dot(n, vec3(0.57, 0.57, 0.59)), 0.), 6.);
+    // A broad front fill keeps small changes in the face readable without
+    // outlining individual features in sharp specular highlights.
+    float fill = pow(max(dot(n, vec3(-0.24, 0.32, 0.9165)), 0.), 4.);
     float ambient = 0.10 + sky * (0.065 + 0.65 * key * key + 0.34 * sheen + 0.61 * rim + 0.44 * bounce);
+    float softbox = head * (1.0 - smoothstep(0.27, 0.42, local.y));
+    ambient += sky * (softbox * (0.045 + 0.43 * fill) - 0.16 * head * sheen);
     float shadow = visibility(L, src > 0.5 ? uFromA : uToA, src > 0.5 ? uFromB : uToB);
     float power = (0.08 + 0.92 * shadow) / (1.0 + 9.0 * distance2);
     float glint = specular * power;
-    float value = ambient + 1.58 * diffuse * power + 1.6 * glint;
-    value = mix(value, 0.62 + 0.23 * key + 0.6 * diffuse * power + glint * 3.0, frame);
+    float value = ambient + 1.58 * diffuse * power + (1.6 - 0.85 * head) * glint;
+    // The rims reflect the same light as the face. Along the arms both
+    // exposure and the projected width decrease toward the ears.
+    float front = clamp((local.z - 0.03) / 0.125, 0., 1.);
+    float metal = (0.20 + 0.38 * sky + 0.16 * key + power * diffuse * 0.6 + 1.3 * glint) * front;
+    value = mix(value, metal, frame);
     value *= facing * (1.0 - smoothstep(0.65, 0.81, -local.y));
     value *= 0.8 + 0.37 * aMeta.x;
     opacity = mix(opacity, value, portrait);
     float grain = (0.84 + 0.32 * aMeta.x) * (1.0 - 0.10 * head);
     grain *= 1.0 + 0.16 * sheen + 0.10 * rim;
-    grain = mix(grain, 0.88, frame) * (1.0 + 0.27 * glint);
+    grain = mix(grain, 0.57 + 0.30 * front, frame) * (1.0 + 0.27 * glint);
     diameter = mix(diameter, uPortraitDot * grain, portrait);
   }
 

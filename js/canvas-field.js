@@ -88,12 +88,17 @@ export class CanvasField {
           const sheen = clamp((wx * kx + wy * ky + wz * kz) / Math.sqrt(kx * kx + ky * ky + kz * kz)) ** 18;
           const rim = clamp(0.82 * wx + 0.56 * wy - 0.11 * wz) ** 4;
           const bounce = clamp(0.57 * wx + 0.57 * wy + 0.59 * wz) ** 6;
-          const ambient = 0.10 + tone * (0.065 + 0.65 * key * key + 0.34 * sheen + 0.61 * rim + 0.44 * bounce);
-          light = frame ? 0.62 + 0.23 * key + power * (0.6 * diffuse + 3 * specular)
-            : ambient + power * (1.58 * diffuse + 1.6 * specular);
+          const head = clamp((points[j + 1] + 0.10) / 0.16);
+          const fill = clamp(-0.24 * wx + 0.32 * wy + 0.9165 * wz) ** 4;
+          let ambient = 0.10 + tone * (0.065 + 0.65 * key * key + 0.34 * sheen + 0.61 * rim + 0.44 * bounce);
+          const softbox = head * clamp((0.42 - points[j + 1]) / 0.15);
+          ambient += tone * (softbox * (0.045 + 0.43 * fill) - 0.16 * head * sheen);
+          const front = clamp((points[j + 2] - 0.03) / 0.125);
+          light = frame ? front * (0.20 + 0.38 * tone + 0.16 * key + power * (0.6 * diffuse + 1.3 * specular))
+            : ambient + power * (1.58 * diffuse + (1.6 - 0.85 * head) * specular);
           light *= facing * fade;
-          const grain = (points[j + 1] > 0 ? 0.90 : 1) * (1 + 0.16 * sheen + 0.10 * rim);
-          r *= (frame ? 0.88 : grain) * (1 + 0.27 * specular * power);
+          const grain = (1 - 0.10 * head) * (1 + 0.16 * sheen + 0.10 * rim);
+          r *= (frame ? 0.57 + 0.30 * front : grain) * (1 + 0.27 * specular * power);
         }
         const brightness = 255 * light * b[2] * weight * (1 - flight);
         if (brightness < 1) continue;

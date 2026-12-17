@@ -27,15 +27,15 @@ Open [the local portfolio](http://localhost:5173). To make a single file that ca
 
 The input is the existing 900 × 1061 cutout of Vishal. During offline preprocessing, MoGe-2 estimates relative depth for the upper body and a tighter crop of the head. Both passes include a mirrored view. The estimates are aligned at the bridge of the glasses and blended around the collar.
 
-`tools/portrait_detail.py` adds curved relief to the eyelids, lips, collar and hair. Paired strands follow 33 curl guides traced from this photo. These details and the side surfaces are approximations from one view.
+`tools/portrait_detail.py` adds a shallow smile, collar seams and hair. Paired strands follow 33 curl guides traced from this photo. These details and the side surfaces are approximations from one view.
 
 `tools/portrait.py` distributes points by surface area, using 3D distances and a finer spacing across the head. The original photo’s brightness plays no part in point placement, size or shading. Separate curves form the glasses. Each point records its normal, how much sky is visible and the highest obstruction in eight directions. The renderer uses these values to soften shadows as the cursor moves.
 
 - `js/portrait.js` handles responsive placement, mouse tilt, light height and the turn into the About section.
 - `js/cursor.js` shares the dot’s screen position with the light. `js/glass.js` generates the live lens effect for Chromium. Other browsers use a frosted highlight.
 - `js/main.js` coordinates the scroll timeline, navigation, project reel and details panels.
-- `js/particles.js` uses WebGL to project and light the point cloud. It draws 32,000 portrait points on larger displays and the first 14,000 on touch devices and small displays. Only the two active shapes are bound as inputs.
-- `js/canvas-field.js` renders the 14,000-point tier in software if WebGL initialization fails.
+- `js/particles.js` uses WebGL to project and light the point cloud. It draws 28,000 portrait points on larger displays and the first 12,000 on touch devices and small displays. Only the two active shapes are bound as inputs.
+- `js/canvas-field.js` renders the 12,000-point tier in software if WebGL initialization fails.
 - `js/shapes.js` decodes the binary files and generates the globe, helix, coil and contact frame.
 
 The site serves the prepared shapes in `assets/data/`. No ML dependencies or inference are needed in the browser.
