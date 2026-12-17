@@ -20,7 +20,7 @@ export function pack(luma, nx, ny, nz) {
   return lq + 256 * (q(nx) + 128 * (q(ny) + 128 * (nz < 0 ? 1 : 0)));
 }
 
-/** Load a precomputed stipple (VKS2 format) and return its first `count` dots. */
+/** Load the first complete tier of a portrait (VKP2) or stipple (VKS2). */
 export async function loadShape(url, count) {
   const buf = await fetch(url).then((r) => {
     if (!r.ok) throw new Error(`${url}: ${r.status}`);
@@ -28,13 +28,27 @@ export async function loadShape(url, count) {
   });
   const v = new DataView(buf);
   const magic = String.fromCharCode(v.getUint8(0), v.getUint8(1), v.getUint8(2), v.getUint8(3));
-  if (magic !== 'VKS2') throw new Error(`${url}: not a shape file`);
+  if (magic !== 'VKS2' && magic !== 'VKP2') throw new Error(`${url}: not a shape file`);
   const total = v.getUint32(4, true);
+  const n = Math.min(count, total);
+  const out = new Float32Array(count * 4);
+  if (magic === 'VKP2') {
+    const horizons = new Uint8Array(count * 8);
+    const bytes = new Uint8Array(buf);
+    for (let i = 0; i < n; i++) {
+      const o = 12 + i * 18;
+      for (let j = 0; j < 3; j++) out[i * 4 + j] = v.getInt16(o + j * 2, true) / 32767;
+      const x = v.getInt8(o + 7) / 127, y = v.getInt8(o + 8) / 127;
+      const flags = v.getUint8(o + 9);
+      const z = Math.sqrt(Math.max(0, 1 - x * x - y * y)) * (flags & 1 ? -1 : 1);
+      out[i * 4 + 3] = pack(v.getUint8(o + 6) / 255, x, y, z) + (flags & 2 ? 8388608 : 0);
+      horizons.set(bytes.subarray(o + 10, o + 18), i * 8);
+    }
+    return { points: out, horizons };
+  }
   const minx = v.getFloat32(12, true), maxx = v.getFloat32(16, true);
   const miny = v.getFloat32(20, true), maxy = v.getFloat32(24, true);
   const zmax = v.getFloat32(28, true);
-  const n = Math.min(count, total);
-  const out = new Float32Array(count * 4);
   for (let i = 0; i < n; i++) {
     const o = 32 + i * 8;
     out[i * 4] = minx + (v.getUint16(o, true) / 65535) * (maxx - minx);

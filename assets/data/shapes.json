@@ -4,10 +4,8 @@
   "shapes": {
     "portrait": {
       "file": "portrait.bin",
-      "visible": 28000,
-      "aspect": 0.7935,
-      "width": 0.7687,
-      "height": 0.9688
+      "visible": 32000,
+      "tier1": 14000
     },
     "india": {
       "file": "india.bin",

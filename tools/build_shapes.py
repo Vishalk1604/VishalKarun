@@ -2,14 +2,9 @@
 """
 Build the dot shapes the site's particle field morphs between.
 
-Every image-based shape (portrait, India, the destroyer, "4th") becomes an evenly spaced dot
-pattern through weighted Voronoi stippling (Secord, 2002): dots are seeded where the image is
-dense, then each dot is moved to the weighted centre of the area nearest to it, over and over.
-The result is blue noise: dots never clump or leave holes, and tone comes from spacing alone,
-like a hand-stippled illustration.
-
-Dots are stored in two tiers. The first TIER1 dots form a complete pattern on their own (phones
-use only these); the rest relax into the gaps between them (larger screens use all of them).
+Weighted Voronoi stippling places points at the centres of their nearest
+regions of density. The portrait also has depth, separate glasses and
+side surfaces. Its geometry can be prepared with estimate_portrait.py.
 
 Usage
   python tools/build_shapes.py                       # rebuild every shape
@@ -26,22 +21,24 @@ import struct
 from pathlib import Path
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFont, ImageFilter
+from PIL import Image, ImageDraw, ImageFont
 from scipy import ndimage
 from scipy.spatial import cKDTree
+
+import portrait
 
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "tools" / "src"
 OUT = ROOT / "assets" / "data"
 
-COUNT = 28000          # dots per shape on larger screens
-TIER1 = 12000          # dots per shape on phones (the first TIER1 of each file)
+COUNT = 28000          # VKS2 capacity
+TIER1 = 12000          # VKS2 base tier
 PX_PER_DOT = 40        # raster pixels per dot while relaxing; higher = smoother, slower
 ITERATIONS = 40        # relaxation passes per tier
 
 # How many dots each shape shows. Small shapes show fewer so every section reads at the same
 # density; their leading dots are relaxed as a complete pattern of their own.
-VISIBLE = {"portrait": COUNT, "india": 12000, "ship": 2400, "fourth": 2600}
+VISIBLE = {"india": 12000, "ship": 2400, "fourth": 2600}
 
 # elevation grid in tools/src/india_elevation.png: metres, equirectangular, north-west corner first
 DEM_LON0, DEM_LAT1, DEM_STEP = 67.5, 37.5, 0.04
@@ -174,55 +171,6 @@ def preview(name, unit, luma, folder, height=1400):
 
 
 # ---------------------------------------------------------------- shapes
-
-def build_portrait(args):
-    img = Image.open(ROOT / "assets" / "img" / "portrait-cutout.webp").convert("RGBA")
-    W, H = img.size
-    rgb = np.asarray(img.convert("RGB"), dtype=np.float64) / 255
-    alpha = np.asarray(img.split()[3], dtype=np.float64) / 255
-    lum = rgb @ np.array([0.2126, 0.7152, 0.0722])
-    mask = alpha > 0.5
-
-    lo, hi = np.percentile(lum[mask], [2, 98])
-    l = np.clip((lum - lo) / max(hi - lo, 1e-6), 0, 1)
-    # local contrast: compare each pixel with its neighbourhood so a darker face reads as
-    # clearly as a lighter sweater
-    r = int(W * 0.045)
-    m = mask.astype(np.float64)
-    mean = ndimage.uniform_filter(l * m, 2 * r + 1) / np.maximum(ndimage.uniform_filter(m, 2 * r + 1), 1e-6)
-    contrast = np.clip(0.55 + (l - mean) * 2.2, 0, 1)
-    tone = 0.35 * l + 0.65 * contrast
-    edge = edge_map(alpha, W * 0.0025)
-
-    fy = (np.arange(H) / H)[:, None]
-    gain = np.where(fy < 0.45, 1.35, 1.35 - np.clip((fy - 0.45) / 0.55, 0, 1) * 0.7)
-    density = np.clip(alpha, 0, 1) * (0.1 + 0.9 * tone ** 1.35) * gain + edge * 0.9
-    density[alpha < 0.2] = 0
-
-    scale = upscale_for(density)
-    print(f"  portrait raster x{scale:.2f}")
-    pts = stipple(resize(density, scale), tiers_for("portrait")) / scale
-
-    if args.depth:
-        d = np.asarray(Image.open(args.depth).convert("F").resize((W, H), Image.BILINEAR), dtype=np.float64)
-        d = (d - d[mask].min()) / max(np.ptp(d[mask]), 1e-6)
-        z = (sample(d, pts) - 0.5) * args.depth_scale
-    else:
-        dist = ndimage.distance_transform_edt(mask)
-        z = np.sqrt(np.clip(sample(dist, pts) / (W * 0.2), 0, 1)) * 0.16
-    z = z + rng.normal(0, 0.003, len(z))
-
-    # normals for lighting, from the same depth (smoothed so they don't speckle)
-    if args.depth:
-        hfield = (d - 0.5) * args.depth_scale
-    else:
-        hfield = np.sqrt(np.clip(ndimage.distance_transform_edt(mask) / (W * 0.2), 0, 1)) * 0.16
-    normal = normals_from_height(ndimage.gaussian_filter(hfield, 3), 1 / H, pts)
-
-    luma = np.clip(sample(tone, pts) * 1.05 + sample(edge, pts) * 0.4, 0, 1)
-    unit = np.column_stack([(pts[:, 0] - W / 2) / H, -(pts[:, 1] - H / 2) / H])
-    return unit, z, luma, normal, {}
-
 
 def build_india(args):
     geo = json.loads((SRC / "india.json").read_text())
@@ -365,12 +313,13 @@ def build_fourth(args):
     return unit, z, luma, normal, {}
 
 
-BUILDERS = {"portrait": build_portrait, "india": build_india, "ship": build_ship, "fourth": build_fourth}
+BUILDERS = {"portrait": portrait.build, "india": build_india, "ship": build_ship, "fourth": build_fourth}
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--only", choices=BUILDERS, action="append")
+    ap.add_argument("--geometry", type=Path, default=ROOT / ".preview" / "geometry.npz", help="output of estimate_portrait.py")
     ap.add_argument("--depth", help="depth image aligned with portrait-cutout.webp, white = nearer")
     ap.add_argument("--depth-scale", type=float, default=0.3, help="depth range in portrait heights")
     ap.add_argument("--preview", type=Path, help="folder for PNG previews")
@@ -384,6 +333,18 @@ def main():
 
     for name in args.only or BUILDERS:
         print(f"{name}:")
+        if name == "portrait":
+            if args.depth or args.geometry.is_file():
+                unit, luma = portrait.build(args, ROOT, manifest)
+                if args.preview:
+                    preview(name, unit, luma, args.preview)
+                    m = portrait.TIERS[0]
+                    preview(f"{name}-phone", unit[:m], luma[:m], args.preview)
+            elif args.only or not (OUT / "portrait.bin").exists():
+                ap.error("Run estimate_portrait.py first or supply --depth")
+            else:
+                print("  using the prebuilt portrait (no offline depth estimate)")
+            continue
         unit, z, luma, normal, meta = BUILDERS[name](args)
         write_shape(name, unit, z, luma, normal, meta, manifest)
         if args.preview:

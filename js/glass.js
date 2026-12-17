@@ -17,7 +17,7 @@ function svgDefs() {
 }
 
 /** Displacement map for a rounded rectangle: red = x shift, green = y shift, 128 = none. */
-function lensMap(w, h, radius, bevel) {
+function lensMap(w, h, radius, bevel, reflectiveRim) {
   const c = document.createElement('canvas');
   c.width = w;
   c.height = h;
@@ -42,7 +42,10 @@ function lensMap(w, h, radius, bevel) {
         nx /= len; ny /= len;
         // strongest bend right at the rim, easing to none across the bevel
         const t = Math.max(0, 1 + d / bevel);
-        const k = t * t * (3 - 2 * t);
+        const bend = t * t * (3 - 2 * t);
+        // The cursor's clear centre magnifies gently. The last few pixels
+        // sample the page in reverse radial order for a live rim reflection.
+        const k = reflectiveRim ? 0.19 * bend + 0.78 * Math.max(0, 1 + d / 2.7) ** 2 : bend;
         // sample from further inside: the edge looks magnified and wrapped, like real glass
         dx = -nx * k;
         dy = -ny * k;
@@ -59,7 +62,7 @@ function lensMap(w, h, radius, bevel) {
 }
 
 /** Create or update the lens filter `id` for a w x h box. Returns the CSS url() reference. */
-export function lensFilter(id, w, h, { radius = h / 2, bevel = Math.min(w, h) * 0.32, strength = 14 } = {}) {
+export function lensFilter(id, w, h, { radius = h / 2, bevel = Math.min(w, h) * 0.32, strength = 14, reflectiveRim = false } = {}) {
   w = Math.max(2, Math.round(w));
   h = Math.max(2, Math.round(h));
   const ns = 'http://www.w3.org/2000/svg';
@@ -79,7 +82,7 @@ export function lensFilter(id, w, h, { radius = h / 2, bevel = Math.min(w, h) * 
   const img = f.querySelector('feImage');
   img.setAttribute('width', w);
   img.setAttribute('height', h);
-  img.setAttribute('href', lensMap(w, h, radius, bevel));
+  img.setAttribute('href', lensMap(w, h, radius, bevel, reflectiveRim));
   f.querySelector('feDisplacementMap').setAttribute('scale', strength);
   return `url(#${id})`;
 }
