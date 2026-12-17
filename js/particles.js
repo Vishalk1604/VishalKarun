@@ -1,53 +1,18 @@
-// A single dot field that morphs between shapes. Raw WebGL, no libraries.
-// Every dot is drawn as an analytically antialiased disc of the same size, so the field stays
-// crisp at any resolution: tone comes from how densely the dots are packed, not from blur.
-
-const SHAPES = 8; // must match shapeAt() below
-
+// One morphing field. Only the two shapes in flight are bound to the GPU inputs.
 const VERT = `
 precision highp float;
-attribute vec4 aS0; attribute vec4 aS1; attribute vec4 aS2; attribute vec4 aS3;
-attribute vec4 aS4; attribute vec4 aS5; attribute vec4 aS6; attribute vec4 aS7;
-attribute vec4 aOrigin; // xyz scatter position, w = formation delay
-attribute vec4 aMeta;   // size jitter, phase, random, rank (index / count)
-
+attribute vec4 aFrom, aTo;
+attribute vec4 aMeta; // random size, phase, random delay, rank
+attribute vec4 aHorizon0, aHorizon1; // obstruction elevation at 45-degree intervals
 uniform mat4 uProj;
-uniform float uCamZ;
-uniform float uFrom, uTo, uT;
-uniform float uFracFrom, uFracTo; // share of dots each shape shows; the rest fade out
-uniform float uJitFrom, uJitTo;   // how far each dot may stray from its stippled spot, in shape units
-uniform vec4 uFromA, uFromB, uToA, uToB; // A: x, y, scale, rotY   B: rotX, rotZ, alpha, size
+uniform float uCamZ, uFrom, uTo, uT, uFracFrom, uFracTo, uJitFrom, uJitTo;
+uniform vec4 uFromA, uFromB, uToA, uToB;
 uniform float uTime, uForm, uDot, uPR, uTurb, uScroll;
-uniform vec3 uLight;      // the light's position in the scene (it follows the cursor)
-uniform float uLightOn;   // 0: flat, unlit look; 1: fully lit
+uniform vec3 uLight, uColor;
+uniform float uPortraitDot;
+varying vec4 vInk;
+varying vec2 vDisc;
 
-varying float vAlpha;
-varying float vRadius; // disc radius in device pixels
-varying float vSprite; // point sprite size in device pixels
-
-vec4 shapeAt(float i) {
-  if (i < 0.5) return aS0;
-  if (i < 1.5) return aS1;
-  if (i < 2.5) return aS2;
-  if (i < 3.5) return aS3;
-  if (i < 4.5) return aS4;
-  if (i < 5.5) return aS5;
-  if (i < 6.5) return aS6;
-  return aS7;
-}
-
-vec3 place(vec3 p, vec4 A, vec4 B) {
-  p *= A.z;
-  float c = cos(B.x), s = sin(B.x);
-  p = vec3(p.x, c * p.y - s * p.z, s * p.y + c * p.z);
-  c = cos(A.w); s = sin(A.w);
-  p = vec3(c * p.x + s * p.z, p.y, -s * p.x + c * p.z);
-  c = cos(B.y); s = sin(B.y);
-  p = vec3(c * p.x - s * p.y, s * p.x + c * p.y, p.z);
-  return p + vec3(A.xy, 0.0);
-}
-
-// rotate a normal exactly as place() rotates a position (scale and offset don't affect direction)
 vec3 turn(vec3 n, vec4 A, vec4 B) {
   float c = cos(B.x), s = sin(B.x);
   n = vec3(n.x, c * n.y - s * n.z, s * n.y + c * n.z);
@@ -57,113 +22,124 @@ vec3 turn(vec3 n, vec4 A, vec4 B) {
   return vec3(c * n.x - s * n.y, s * n.x + c * n.y, n.z);
 }
 
-// mirror of pack() in shapes.js: w = brightness (8 bits) + normal x, y (7 bits each) + sign of z
+// Mirror of pack() in shapes.js. The high bit is the eyeglass material.
 vec4 unpackW(float w) {
   float lq = mod(w, 256.0);
   float r = floor(w / 256.0);
-  float qx = mod(r, 128.0);
-  r = floor(r / 128.0);
-  float qy = mod(r, 128.0);
-  float sz = floor(r / 128.0) > 0.5 ? -1.0 : 1.0;
-  vec2 nxy = vec2(qx, qy) / 127.0 * 2.0 - 1.0;
-  return vec4(nxy, sqrt(max(1.0 - dot(nxy, nxy), 0.0)) * sz, lq / 255.0);
+  vec2 xy = vec2(mod(r, 128.0), mod(floor(r / 128.0), 128.0)) / 63.5 - 1.0;
+  float signZ = mod(floor(r / 16384.0), 2.0) > 0.5 ? -1.0 : 1.0;
+  return vec4(xy, sqrt(max(1.0 - dot(xy, xy), 0.0)) * signZ, lq / 255.0);
+}
+
+vec3 place(vec3 xyz, vec4 A, vec4 B, float portrait) {
+  // Centre the camera on the bust. Undo perspective at rest so the front
+  // view registers with the original photograph even with substantial depth.
+  xyz *= A.z;
+  xyz.xy *= 1.0 - portrait * xyz.z / uCamZ;
+  vec3 p = turn(xyz, A, B);
+  p.xy += A.xy * (1.0 - portrait * p.z / uCamZ);
+  return p;
+}
+
+// The horizon is stored in object space. Interpolate between the two nearest
+// directions, wrapping the eighth sample back around to the first.
+float visibility(vec3 L, vec4 A, vec4 B) {
+  vec3 x = turn(vec3(1., 0., 0.), A, B);
+  vec3 y = turn(vec3(0., 1., 0.), A, B);
+  vec3 local = vec3(dot(L, x), dot(L, y), dot(L, cross(x, y)));
+  float sector = mod(atan(local.y, local.x + 0.00001) * 1.27323954 + 8.0, 8.0);
+  vec4 d = sector - vec4(0., 1., 2., 3.);
+  vec4 d0 = abs(d), d1 = abs(d - 4.);
+  vec4 w0 = max(1. - min(d0, 8. - d0), 0.);
+  vec4 w1 = max(1. - min(d1, 8. - d1), 0.);
+  float horizon = dot(aHorizon0, w0) + dot(aHorizon1, w1);
+  return smoothstep(horizon - 0.13, horizon + 0.06, local.z);
 }
 
 void main() {
-  float delay = aOrigin.w;
-  float ph = aMeta.y;
-
-  // morph between the two active shapes, each dot on its own slightly staggered clock
-  float tt = clamp((uT - delay * 0.35) / 0.65, 0.0, 1.0);
-  tt = tt * tt * (3.0 - 2.0 * tt);
-  vec4 a = shapeAt(uFrom);
-  vec4 b = shapeAt(uTo);
-  // break up the perfectly even stipple: each dot strays a little (less than the gap to its
-  // neighbours, so outlines stay clean) in its own fixed direction
-  float h1 = fract(sin(ph * 91.7 + 1.3) * 43758.5453);
-  float h2 = fract(sin(ph * 47.3 + 7.1) * 24634.6345);
-  vec2 stray = vec2(cos(h1 * 6.2831853), sin(h1 * 6.2831853)) * sqrt(h2);
+  float ph = aMeta.y, seed = aMeta.z;
+  float tt = smoothstep(seed * 0.28, seed * 0.28 + 0.72, uT);
+  float shown = mix(step(aMeta.w, uFracFrom), step(aMeta.w, uFracTo), tt);
+  float src = 1.0 - step(0.5, uFrom), dst = 1.0 - step(0.5, uTo);
+  float portrait = mix(src, dst, tt);
+  vec4 a = aFrom, b = aTo;
+  vec2 stray = vec2(cos(ph), sin(ph)) * sqrt(seed);
   a.xy += stray * uJitFrom;
   b.xy += stray * uJitTo;
-  vec3 p = mix(place(a.xyz, uFromA, uFromB), place(b.xyz, uToA, uToB), tt);
-  vec4 ua = unpackW(a.w);
-  vec4 ub = unpackW(b.w);
-  vec3 n = normalize(mix(turn(ua.xyz, uFromA, uFromB), turn(ub.xyz, uToA, uToB), tt) + vec3(0.0, 0.0, 1e-4));
+  vec4 ua = unpackW(a.w), ub = unpackW(b.w);
+  vec3 p = mix(place(a.xyz, uFromA, uFromB, src), place(b.xyz, uToA, uToB, dst), tt);
+  vec3 n = normalize(mix(turn(ua.xyz, uFromA, uFromB), turn(ub.xyz, uToA, uToB), tt) + vec3(0., 0., 0.0001));
+  float tone = mix(ua.w, ub.w, tt);
+  float frame = mix(step(8388608.0, a.w), step(8388608.0, b.w), tt);
+  vec3 local = src > 0.5 ? a.xyz : b.xyz;
+  vec3 arc = vec3(sin(ph + uTime * 0.6), cos(ph * 2.0 + uTime * 0.5), sin(ph * 5.0));
+  p += arc * sin(3.14159265 * tt) * uTurb * (0.35 + seed * 0.65);
+  p += arc * (1.0 - portrait) * uScroll * 0.014;
 
-  // arc between shapes rather than travelling in straight lines
-  vec3 dir = vec3(sin(ph * 3.0 + uTime * 0.6), cos(ph * 2.0 + uTime * 0.5), sin(ph * 5.0));
-  p += dir * sin(3.14159265 * tt) * uTurb * (0.35 + aMeta.z * 0.65);
+  // A loose spiral resolves into the bust, with the face arriving first.
+  float delay = (0.54 - local.y) * 0.13 + seed * 0.26;
+  float flight = 1.0 - smoothstep(delay, delay + 0.56, uForm);
+  float swirl = ph + flight * 2.45;
+  vec3 origin = vec3(cos(swirl), sin(ph * 4.0), sin(swirl));
+  p += flight * (0.55 + seed * 2.25) * origin;
+  float lens = uCamZ / max(uCamZ - p.z, 0.001);
+  gl_Position = uProj * vec4(p.xy, p.z - uCamZ, 1.0);
 
-  // fast scrolling roughens the field a little; it settles as soon as scrolling slows
-  p += vec3(sin(ph * 7.0 + uTime * 9.0), cos(ph * 5.0 + uTime * 8.0), 0.0) * uScroll * 0.012 * (0.5 + aMeta.z);
+  // The point light follows the surface, with a tighter specular lobe on metal.
+  vec3 toLight = uLight - p;
+  float distance2 = max(dot(toLight, toLight), 0.0001);
+  vec3 L = toLight * inversesqrt(distance2);
+  vec3 eye = normalize(vec3(0., 0., uCamZ) - p);
+  float diffuse = max(dot(n, L), 0.);
+  float specular = pow(max(dot(n, normalize(L + eye)), 0.0), mix(28., 54., frame));
+  float attenuation = 1.0 / (1.0 + distance2 * 1.45);
+  float shade = 0.33 + attenuation * (diffuse * 2.25 + specular * 2.7);
+  float opacity = (0.25 + 0.75 * tone) * shade * (0.63 + 0.46 * aMeta.x);
+  float diameter = uDot * (0.7 + 0.55 * tone) * (0.62 + 0.74 * aMeta.x);
+  if (portrait > 0.0) {
+    float nv = dot(n, eye);
+    float facing = smoothstep(-0.05, 0.27, nv);
+    float head = smoothstep(-0.10, 0.06, local.y);
+    // Ambient light comes from the open sky above the measured surface.
+    float sky = mix(1.0, tone, portrait);
+    vec3 overhead = vec3(-0.64, 0.70, 0.31);
+    float key = max(0., dot(n, overhead));
+    float sheen = pow(max(dot(n, normalize(overhead + eye)), 0.), 18.);
+    float rim = pow(max(dot(n, vec3(0.82, 0.56, -0.11)), 0.), 4.);
+    float bounce = pow(max(dot(n, vec3(0.57, 0.57, 0.59)), 0.), 6.);
+    float ambient = 0.10 + sky * (0.065 + 0.65 * key * key + 0.34 * sheen + 0.61 * rim + 0.44 * bounce);
+    float shadow = visibility(L, src > 0.5 ? uFromA : uToA, src > 0.5 ? uFromB : uToB);
+    float power = (0.08 + 0.92 * shadow) / (1.0 + 9.0 * distance2);
+    float glint = specular * power;
+    float value = ambient + 1.58 * diffuse * power + 1.6 * glint;
+    value = mix(value, 0.62 + 0.23 * key + 0.6 * diffuse * power + glint * 3.0, frame);
+    value *= facing * (1.0 - smoothstep(0.65, 0.81, -local.y));
+    value *= 0.8 + 0.37 * aMeta.x;
+    opacity = mix(opacity, value, portrait);
+    float grain = (0.84 + 0.32 * aMeta.x) * (1.0 - 0.10 * head);
+    grain *= 1.0 + 0.16 * sheen + 0.10 * rim;
+    grain = mix(grain, 0.88, frame) * (1.0 + 0.27 * glint);
+    diameter = mix(diameter, uPortraitDot * grain, portrait);
+  }
 
-  // a slow, coherent swell through the shape keeps it alive without making dots shimmer
-  p.z += sin(uTime * 0.7 + p.y * 5.0 + p.x * 2.0) * 0.006;
-
-  // formation: dots swirl in from a scattered cloud
-  float f = clamp(uForm * 1.55 - delay, 0.0, 1.0);
-  float fe = 1.0 - pow(1.0 - f, 3.0);
-  float sw = (1.0 - fe) * 1.4;
-  vec3 o = vec3(aOrigin.x * cos(sw) - aOrigin.z * sin(sw), aOrigin.y, aOrigin.x * sin(sw) + aOrigin.z * cos(sw));
-  p = mix(o, p, fe);
-
-  vec4 mv = vec4(p.x, p.y, p.z - uCamZ, 1.0);
-  gl_Position = uProj * mv;
-
-  float luma = mix(ua.w, ub.w, tt);
-  float alphaMul = mix(uFromB.z, uToB.z, tt);
-  float sizeMul = mix(uFromB.w, uToB.w, tt);
-  // small shapes show fewer dots so every section reads at the same density;
-  // dots are stored so that any leading share of them is itself evenly spaced
-  float shown = mix(step(aMeta.w, uFracFrom), step(aMeta.w, uFracTo), tt);
-
-  // mostly fine dots, a few larger sparkles; brighter tones get slightly bigger dots
-  float diameter = uDot * uPR * sizeMul * (uCamZ / max(-mv.z, 0.001)) * (0.75 + 0.5 * luma) * aMeta.x;
-  diameter *= 1.0 + (1.0 - fe) * 0.8;
-  float r = max(diameter * 0.5, 0.5);
-  vRadius = r;
-  vSprite = r * 2.0 + 3.0;
-  gl_PointSize = shown > 0.001 ? min(vSprite, 64.0) : 0.0;
-
-  // the cursor is a point light: each dot is lit by how squarely it faces the light (diffuse)
-  // plus a glint where it mirrors the light towards the viewer (specular), fading with distance;
-  // a sphere lights on its near side, terrain on its slopes, a helix along the side of each strand
-  vec3 toL = uLight - p;
-  float dl = length(toL);
-  vec3 L = toL / max(dl, 1e-4);
-  vec3 V = normalize(vec3(0.0, 0.0, uCamZ) - p);
-  float diff = pow(max(dot(n, L), 0.0), 1.4);
-  float spec = pow(max(dot(n, normalize(L + V)), 0.0), 30.0);
-  float fall = 1.0 / (1.0 + dl * dl * 0.06);
-  float on = uLightOn * fe;
-  float shade = mix(1.0, 0.32 + (diff * 1.45 + spec * 1.5) * fall, on);
-  vRadius *= 1.0 + spec * fall * 0.2 * on;
-  vSprite = vRadius * 2.0 + 3.0;
-  gl_PointSize = shown > 0.001 ? min(vSprite, 64.0) : 0.0;
-
-  float twinkle = 0.82 + 0.18 * sin(uTime * 1.4 + ph * 3.0);
-  float glint = 0.5 + 0.5 * fract(sin(ph * 12.9898) * 43758.5453);
-  // dots smaller than a pixel fade instead of shrinking further, so density still reads
-  float coverage = min(diameter, 1.0);
-  vAlpha = (0.24 + 0.76 * luma) * glint * twinkle * shade * alphaMul * coverage * shown * smoothstep(0.0, 0.15, f);
+  float twinkle = 0.94 + 0.06 * sin(uTime * 1.4 + ph * 3.0);
+  float fade = shown * mix(uFromB.z, uToB.z, tt) * (1.0 - flight);
+  diameter *= uPR * mix(uFromB.w, uToB.w, tt) * lens;
+  float radius = max(0.5, 0.5 * diameter);
+  vDisc = vec2(radius, 2.0 * radius + 1.6);
+  gl_PointSize = vDisc.y;
+  vInk = vec4(uColor, opacity * twinkle * fade * min(diameter * diameter, 1.0));
 }
 `;
 
 const FRAG = `
 precision mediump float;
-uniform vec3 uColor;
-uniform float uExposure;
-varying float vAlpha;
-varying float vRadius;
-varying float vSprite;
+varying vec4 vInk;
+varying vec2 vDisc;
 void main() {
-  // distance from the dot centre in device pixels; fine dots get a one-pixel edge,
-  // the occasional large one a softer, glowing edge
-  float d = length(gl_PointCoord - 0.5) * vSprite;
-  float soft = 1.0 + max(vRadius - 1.5, 0.0) * 0.6;
-  float a = clamp((vRadius - d) / soft + 0.5, 0.0, 1.0);
-  if (a <= 0.0) discard;
-  gl_FragColor = vec4(uColor, min(a * vAlpha * uExposure, 1.0));
+  float d = length(gl_PointCoord - 0.5) * vDisc.y;
+  float alpha = clamp(vDisc.x - d + 0.5, 0.0, 1.0);
+  gl_FragColor = vec4(vInk.rgb, min(1.0, alpha * vInk.a));
 }
 `;
 
@@ -183,7 +159,7 @@ function perspective(fovy, aspect, near, far) {
 const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255);
 
 export class ParticleField {
-  constructor(canvas, { count, color = '#f6efe4', camZ = 3, fov = 45 }) {
+  constructor(canvas, { count, color = '#fffaf3', camZ = 4.6, fov = 30 }) {
     this.canvas = canvas;
     this.N = count;
     this.camZ = camZ;
@@ -201,58 +177,52 @@ export class ParticleField {
     this.prog = prog;
 
     this.u = {};
-    for (const name of ['uProj', 'uCamZ', 'uFrom', 'uTo', 'uT', 'uFracFrom', 'uFracTo', 'uJitFrom', 'uJitTo', 'uFromA', 'uFromB', 'uToA', 'uToB', 'uTime', 'uForm', 'uDot', 'uPR', 'uTurb', 'uScroll', 'uLight', 'uLightOn', 'uColor', 'uExposure']) {
+    for (const name of ['uProj', 'uCamZ', 'uFrom', 'uTo', 'uT', 'uFracFrom', 'uFracTo', 'uJitFrom', 'uJitTo', 'uFromA', 'uFromB', 'uToA', 'uToB', 'uTime', 'uForm', 'uDot', 'uPR', 'uTurb', 'uScroll', 'uLight', 'uColor', 'uPortraitDot']) {
       this.u[name] = gl.getUniformLocation(prog, name);
     }
     gl.uniform3fv(this.u.uColor, hex(color));
     gl.uniform1f(this.u.uCamZ, camZ);
-    gl.uniform1f(this.u.uExposure, 1.3);
-
     this.buffers = {};
-    const N = this.N;
-    const origin = new Float32Array(N * 4);
-    const meta = new Float32Array(N * 4);
-    for (let i = 0; i < N; i++) {
-      let x = Math.random() * 2 - 1, y = Math.random() * 2 - 1, z = Math.random() * 2 - 1;
-      const l = Math.hypot(x, y, z) || 1;
-      const r = 2 + Math.random() * 4.5;
-      origin.set([(x / l) * r, (y / l) * r, (z / l) * r, Math.random() * 0.55], i * 4);
-      // size: mostly fine, with a long tail of larger sparkles
-      meta.set([0.6 + 0.35 * Math.random() + 1.1 * Math.pow(Math.random(), 4), Math.random() * Math.PI * 2, Math.random(), (i + 0.5) / N], i * 4);
+    this.attributes = new Map();
+    const meta = new Float32Array(count * 4);
+    for (let i = 0; i < count; i++) {
+      meta.set([Math.random(), Math.random() * Math.PI * 2, Math.random(), (i + 0.5) / count], i * 4);
     }
-    this.attr('aOrigin', origin);
-    this.attr('aMeta', meta);
-    for (let i = 0; i < SHAPES; i++) this.attr('aS' + i, new Float32Array(N * 4));
+    this.setShape('meta', meta);
+    this.bind('aMeta', 'meta');
 
     gl.disable(gl.DEPTH_TEST);
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
-    gl.clearColor(0x1d / 255, 0x1b / 255, 0x1e / 255, 1);
-
+    gl.clearColor(29 / 255, 27 / 255, 30 / 255, 1);
     this.resize();
   }
 
-  attr(name, data) {
+  setShape(index, data, horizons) {
     const gl = this.gl;
-    const loc = gl.getAttribLocation(this.prog, name);
-    let buf = this.buffers[name];
-    if (!buf) {
-      buf = gl.createBuffer();
-      this.buffers[name] = buf;
-      gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-      gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW);
-    } else {
-      gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-      gl.bufferSubData(gl.ARRAY_BUFFER, 0, data);
-    }
-    if (loc >= 0) {
-      gl.enableVertexAttribArray(loc);
-      gl.vertexAttribPointer(loc, 4, gl.FLOAT, false, 0, 0);
+    const buffer = this.buffers[index] ??= gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+    gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+    if (horizons) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.buffers.horizons ??= gl.createBuffer());
+      gl.bufferData(gl.ARRAY_BUFFER, horizons, gl.STATIC_DRAW);
+      for (let i = 0; i < 2; i++) {
+        const loc = gl.getAttribLocation(this.prog, 'aHorizon' + i);
+        gl.enableVertexAttribArray(loc);
+        gl.vertexAttribPointer(loc, 4, gl.UNSIGNED_BYTE, true, 8, i * 4);
+      }
     }
   }
 
-  setShape(index, data) {
-    this.attr('aS' + index, data.length === this.N * 4 ? data : data.subarray(0, this.N * 4));
+  bind(name, index) {
+    const gl = this.gl;
+    const previous = this.attributes.get(name);
+    if (previous?.index === index) return;
+    const loc = previous?.loc ?? gl.getAttribLocation(this.prog, name);
+    this.attributes.set(name, { index, loc });
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.buffers[index]);
+    gl.enableVertexAttribArray(loc);
+    gl.vertexAttribPointer(loc, 4, gl.FLOAT, false, 0, 0);
   }
 
   /** Visible world height and width at z = 0. */
@@ -281,6 +251,9 @@ export class ParticleField {
   /** frame: { from, to, t, fracFrom, fracTo, fromXf: [A, B], toXf: [A, B], time, form, turb, scroll } */
   render(s) {
     const gl = this.gl, u = this.u;
+    this.bind('aFrom', s.from);
+    this.bind('aTo', s.to);
+    gl.uniform1f(u.uPortraitDot, s.dot);
     gl.uniform1f(u.uFrom, s.from);
     gl.uniform1f(u.uTo, s.to);
     gl.uniform1f(u.uT, s.t);
@@ -297,8 +270,7 @@ export class ParticleField {
     gl.uniform1f(u.uTurb, s.turb);
     gl.uniform1f(u.uScroll, s.scroll || 0);
     gl.uniform3fv(u.uLight, s.light || [0, 0, 1]);
-    gl.uniform1f(u.uLightOn, s.lightOn ?? 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
-    gl.drawArrays(gl.POINTS, 0, this.N);
+    gl.drawArrays(gl.POINTS, 0, Math.ceil(this.N * Math.max(s.fracFrom, s.fracTo)));
   }
 }

@@ -1,95 +1,80 @@
-# Vishal Karun: portfolio
+# Vishal Karun’s portfolio
 
-Personal portfolio of **Vishal Karun**, full-stack developer and B.Tech CSE (AI & ML) student at VIT Bhopal.
+Personal site of **Vishal Karun**, full-stack developer and B.Tech CSE (AI & ML) student at VIT Bhopal.
 
-The whole page is one field of dots that reshapes itself as you scroll: my portrait, a globe, a map of India
-gathered around Bhopal, the destroyer silhouette for my Mazagon Dock internship, a double helix, a coil behind the
-project reel, a "4th" for the Canara Bank hackathon, and finally a frame around the contact email.
+The opening portrait assembles from dots. It turns slightly toward the mouse, up to about 5° horizontally and 3° vertically. The glowing cursor acts as a white point light and opens into a glass circle over interactive elements. Reduced motion skips the animated entrance, mouse tilt, idle movement, cursor trail, email ripple and smooth scrolling.
 
-## How the dots work
-
-- **Stippling, not random sampling.** The image-based shapes are precomputed by `tools/build_shapes.py` with
-  weighted Voronoi stippling: every dot is repeatedly moved to the weighted centre of the area nearest to it, so
-  dots never clump or leave holes and tone comes from spacing alone.
-- **Tiers.** Each shape file is ordered so that its leading dots form a complete pattern by themselves. Phones
-  load the first 12,000 dots of every shape, larger screens all 28,000, and small shapes (the ship, the "4th",
-  the email frame) only show as many dots as their area needs, so every section reads at the same density.
-- **Lit in 3D.** Every dot carries a surface normal, and the cursor is a point light: dots brighten by how
-  squarely they face it, with a glint where they mirror it, so the globe lights on its near side, India's
-  mountains on their slopes, and each strand of the helix along its side.
-- **Crisp rendering.** `js/particles.js` is a hand-written WebGL renderer. Every dot is an analytically
-  antialiased disc of the same size (a fixed share of the viewport height), so the field stays sharp on any screen.
-- Geometric shapes (globe, helix, coil, frame) are generated in `js/shapes.js` from Fibonacci and golden-ratio
-  sequences, which are evenly spaced for any number of dots.
-
-## Stack
-
-- Plain HTML, CSS and JavaScript (ES modules). No framework and no build step for the site itself.
-- [Lenis](https://github.com/darkroomengineering/lenis) for smooth scrolling (vendored in `vendor/`, MIT).
-- Geist, Geist Mono and Instrument Serif.
-
-## Structure
-
-```
-index.html              markup for every section
-css/style.css           design tokens (colour, type scale, spacing), components, layout
-js/data.js              projects and links: edit this to update the site
-js/main.js              preloader, scroll timeline, project reel and covers, details panel
-js/particles.js         WebGL dot renderer
-js/shapes.js            shape loader and geometric shapes
-js/cursor.js            dot cursor with its fading trail
-assets/data/            precomputed dot shapes (*.bin) and their manifest (shapes.json)
-assets/img/             portrait cut-out, project screenshots, social image, favicon
-tools/build_shapes.py   builds assets/data from the sources in tools/src
-vendor/                 Lenis
-```
+Scroll to follow the dot field through the globe, India, the shipyard, a helix, the project reel, the hackathon result and the contact section. The project reel also has previous and next buttons. With a card focused, use the left and right arrow keys to change cards, Enter to open details and Escape to close.
 
 ## Run locally
+
+Serve the repository as a static site with ES modules. The development server disables caching.
 
 ```bash
 python tools/serve.py
 ```
 
-Then open http://localhost:5173. This server turns browser caching off, so every reload shows your latest edits
-(any static server works too, but may show stale files until a hard refresh).
+Open [the local portfolio](http://localhost:5173). To make a single file that can be opened directly without a server, run `node tools/preview.mjs` and open `.preview/Portfolio.html`. Regenerate that file after edits.
 
-## Update content
+## Update the site
 
-- Projects, links and project panel copy: `js/data.js`.
-- Experience, toolkit, awards and certifications: the matching section in `index.html`.
-- Résumé: replace `assets/Vishal_Karun_Resume.pdf`.
+- Edit projects, metrics, screenshots and links in `js/data.js`.
+- Edit the introduction, experience, toolkit, awards, contact links and metadata in `index.html`.
+- Replace `assets/Vishal_Karun_Resume.pdf` to update the résumé.
+- Edit typography, spacing, animation and responsive layouts in `css/style.css`.
 
-## Rebuild the dot shapes
+## How the portrait works
 
-Needs Python 3 with `numpy`, `scipy` and `pillow`:
+The input is the existing 900 × 1061 cutout of Vishal. During offline preprocessing, MoGe-2 estimates relative depth for the upper body and a tighter crop of the head. Both passes include a mirrored view. The estimates are aligned at the bridge of the glasses and blended around the collar.
+
+`tools/portrait_detail.py` adds curved relief to the eyelids, lips, collar and hair. Paired strands follow 33 curl guides traced from this photo. These details and the side surfaces are approximations from one view.
+
+`tools/portrait.py` distributes points by surface area, using 3D distances and a finer spacing across the head. The original photo’s brightness plays no part in point placement, size or shading. Separate curves form the glasses. Each point records its normal, how much sky is visible and the highest obstruction in eight directions. The renderer uses these values to soften shadows as the cursor moves.
+
+- `js/portrait.js` handles responsive placement, mouse tilt, light height and the turn into the About section.
+- `js/cursor.js` shares the dot’s screen position with the light. `js/glass.js` generates the live lens effect for Chromium. Other browsers use a frosted highlight.
+- `js/main.js` coordinates the scroll timeline, navigation, project reel and details panels.
+- `js/particles.js` uses WebGL to project and light the point cloud. It draws 32,000 portrait points on larger displays and the first 14,000 on touch devices and small displays. Only the two active shapes are bound as inputs.
+- `js/canvas-field.js` renders the 14,000-point tier in software if WebGL initialization fails.
+- `js/shapes.js` decodes the binary files and generates the globe, helix, coil and contact frame.
+
+The site serves the prepared shapes in `assets/data/`. No ML dependencies or inference are needed in the browser.
+
+## Rebuild the shapes
+
+The standard builder needs Python 3 with NumPy, SciPy and Pillow. If no local portrait geometry is available, the full build keeps the existing portrait.
 
 ```bash
-python tools/build_shapes.py                    # everything, about a minute
-python tools/build_shapes.py --only portrait    # just one shape
+python tools/build_shapes.py
+python tools/build_shapes.py --only india
 ```
 
-The portrait comes from `assets/img/portrait-cutout.webp` (a background-free photo). Its depth is estimated from
-the silhouette. With a real 3D scan of the face (for example from an iPhone's Face ID camera or LiDAR), render a
-front-facing depth image aligned with the cut-out (white = nearer) and pass it in:
+To re-estimate geometry, use an environment with PyTorch and [MoGe](https://github.com/microsoft/MoGe) installed and a local copy of the `Ruicheng/moge-2-vitl-normal` checkpoint.
+
+```bash
+python tools/estimate_portrait.py path/to/model.pt
+python tools/build_shapes.py --only portrait
+```
+
+The intermediate geometry is saved in the ignored file `.preview/geometry.npz`. An aligned depth map with white representing the nearest points can also be supplied directly.
 
 ```bash
 python tools/build_shapes.py --only portrait --depth face-depth.png --depth-scale 0.3
 ```
 
-### Shape file format
+### Binary formats
 
-`VKS2` header (little endian): magic, `u32` dot count, `u32` phone tier, `f32` min x, max x, min y, max y, max |z|.
-Then one 8-byte record per dot: `u16` x, `u16` y (both scaled into the bounds), `i8` z, `u8` brightness,
-`i8` normal x, `i8` normal y (the normal's z faces the viewer). Normals let the cursor light every dot in 3D.
+Both formats use little-endian numbers and start with a four-byte magic value, a 32-bit point count and a 32-bit first-tier count.
 
-India's depth comes from real elevation (`tools/src/india_elevation.png`, metres on a 0.04° grid), kept shallow on
-purpose: the Himalaya rise about 3% of the map's height.
+- **VKP2** stores the portrait in 18 bytes per point. Three signed 16-bit coordinates are divided by 32,767. One unsigned byte stores sky visibility, two signed bytes store the normal’s x and y components, and one flag byte records negative normal z in bit 0 and the glasses material in bit 1. Eight unsigned bytes store the sine of the horizon elevation in 45° steps, starting at positive x and moving toward positive y.
+- **VKS2** stores the remaining stipples. The header includes five additional floats for the x and y bounds and maximum absolute depth. Each eight-byte point contains two unsigned 16-bit positions, signed byte depth, unsigned byte tone and two signed bytes for the forward-facing normal’s x and y components.
 
 ## Credits
 
 - India outline: [DataMeet maps](https://github.com/datameet/maps) (India composite boundary).
 - India elevation: [Terrain Tiles on AWS](https://registry.opendata.aws/terrain-tiles/) (Terrarium; built from SRTM,
   ETOPO1 and other public sources).
+- Geist and Geist Mono by the Geist Project Authors, SIL Open Font License (see `assets/fonts/`).
 - Instrument Serif by the Instrument Serif Project Authors, SIL Open Font License (`tools/src/OFL.txt`).
 - Layout and motion inspired by [Daniel Ingrassia's portfolio](https://ingrassiadaniel.it/).
 - Lenis © darkroom.engineering, MIT licence (see `vendor/LICENSE-lenis.txt`).

@@ -3,6 +3,7 @@ import * as Shapes from './shapes.js';
 import { ParticleField } from './particles.js';
 import { initCursor } from './cursor.js';
 import { glassify, lensFilter, lensSupported } from './glass.js';
+import { portraitPose, followPointer, lightDepth } from './portrait.js';
 import { initScrollbar } from './scrollbar.js';
 import { initSnap } from './snap.js';
 
@@ -16,7 +17,7 @@ const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&
 
 const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const coarse = matchMedia('(pointer: coarse)').matches;
-const isPortrait = () => innerWidth < innerHeight || innerWidth < 760;
+const isPortrait = () => innerWidth <= innerHeight;
 
 /* ---------------------------------------------------------------- text splitting */
 function splitWords(el) {
@@ -78,15 +79,41 @@ function splitChars(el, cls = 'char') {
 
 $$('.split').forEach(splitWords);
 $$('.blur-anim').forEach((el) => splitChars(el));
-splitChars($('.contact__email'), 'ch');
+const email = $('.contact__email');
+splitChars(email, 'ch');
+if (!reduced) {
+  const letters = $$('.ch', email);
+  let wave = [];
+  function ripple(x) {
+    const centers = letters.map(letter => {
+      const rect = letter.getBoundingClientRect();
+      return rect.left + rect.width / 2;
+    });
+    const origin = x ?? (centers[0] + centers.at(-1)) / 2;
+    const durationPerPixel = 530 / email.offsetWidth;
+    wave.forEach(animation => animation.cancel());
+    wave = letters.map((letter, i) => letter.animate([
+      { transform: 'translateY(0)' },
+      { transform: 'translateY(-.16em)', offset: .32 },
+      { transform: 'translateY(.045em)', offset: .65 },
+      { transform: 'translateY(0)' }
+    ], {
+      duration: 640, easing: 'ease-in-out',
+      delay: durationPerPixel * Math.abs(centers[i] - origin)
+    }));
+  }
+  email.addEventListener('pointerenter', e => {
+    if (e.pointerType !== 'touch') ripple(e.clientX);
+  });
+  email.addEventListener('focus', () => { if (email.matches(':focus-visible')) ripple(); });
+}
 $$('main section').forEach((sec) => $$('.reveal', sec).forEach((el, i) => el.style.setProperty('--anim-delay', `${0.12 + i * 0.09}s`)));
 
-/* drafting layer: a numbered hairline across the top of each section */
+/* A hairline across the top of each section. */
 $$('[data-rule]').forEach((sec) => {
   const rule = document.createElement('div');
   rule.className = 'rule';
   rule.setAttribute('aria-hidden', 'true');
-  rule.innerHTML = `<span class="label">${esc(sec.dataset.rule)}</span>`;
   sec.prepend(rule);
 });
 
@@ -202,20 +229,31 @@ track.innerHTML = PROJECTS.map((p, i) => `
         <span class="lead"><span class="tile__index">${pad2(i + 1)}</span>${esc(p.title)}</span>
         <span class="label muted tile__more">View project →</span>
       </div>
+      <span class="tile__tagline body">${esc(p.tagline)}</span>
     </button>
   </div>`).join('');
-$('.pin--work .muted').textContent = ` / ${pad2(PROJECTS.length)}`;
+$('.work__nav .muted').textContent = ` / ${pad2(PROJECTS.length)}`;
 
 /* ---------------------------------------------------------------- project details */
 const caseEl = $('.case');
 const caseBody = $('.case__body');
+const panel = $('.case__panel');
+const backdrop = $('.case__backdrop');
 let lastFocus = null;
+let lockedAt = 0;
+let closingCase = false;
+let layoutPending = false;
 
-function openCase(id) {
-  const i = PROJECTS.findIndex((x) => x.id === id);
+function openCase(tile) {
+  const i = PROJECTS.findIndex((x) => x.id === tile.dataset.id);
   const p = PROJECTS[i];
-  if (!p) return;
-  lastFocus = document.activeElement;
+  if (!p || !caseEl.hidden) return;
+  lastFocus = tile;
+  lockedAt = window.scrollY;
+  // Lock the document, keeping the viewport as the sticky reel's scroll container.
+  document.documentElement.classList.add('case-open');
+  window.lenis?.stop();
+  $('#main').inert = topbar.inert = true;
   caseBody.innerHTML = `
     <p class="kicker is-visible"><span>${pad2(i + 1)}</span>${esc(p.kind)} · ${esc(p.year)}</p>
     <div class="stack stack--tight">
@@ -229,23 +267,31 @@ function openCase(id) {
     <div class="stack stack--tight"><p class="label muted">Built with${p.role ? ` · ${esc(p.role)}` : ''}</p><ul class="chips">${p.stack.map((s) => `<li>${esc(s)}</li>`).join('')}</ul></div>
     ${p.links.length ? `<div class="case__links">${p.links.map(([l, u]) => `<a class="pill body" href="${u}" target="_blank" rel="noopener">${esc(l)} ↗</a>`).join('')}</div>` : ''}`;
   caseEl.hidden = false;
-  $('.case__panel').scrollTop = 0;
-  requestAnimationFrame(() => requestAnimationFrame(() => caseEl.setAttribute('data-open', 'true')));
-  window.lenis?.stop();
+  panel.scrollTop = 0;
+  panel.getBoundingClientRect(); // establish the off-screen position before the transition
+  caseEl.setAttribute('data-open', 'true');
   $('.case__close').focus({ preventScroll: true });
 }
 
-function closeCase() {
-  if (caseEl.hidden) return;
+async function closeCase() {
+  if (caseEl.hidden || closingCase) return;
+  closingCase = true;
   caseEl.removeAttribute('data-open');
-  window.lenis?.start();
-  setTimeout(() => { caseEl.hidden = true; }, 700);
+  const transitions = [...panel.getAnimations(), ...backdrop.getAnimations()];
+  await Promise.allSettled(transitions.map(transition => transition.finished));
+  $('#main').inert = topbar.inert = false;
   lastFocus?.focus({ preventScroll: true });
+  if (window.scrollY !== lockedAt) window.scrollTo({ top: lockedAt, behavior: 'instant' });
+  window.lenis?.start();
+  document.documentElement.classList.remove('case-open');
+  caseEl.hidden = true;
+  closingCase = false;
+  if (layoutPending) layout();
 }
 
 track.addEventListener('click', (e) => {
   const tile = e.target.closest('.tile');
-  if (tile) openCase(tile.dataset.id);
+  if (tile) openCase(tile);
 });
 caseEl.addEventListener('click', (e) => { if (e.target.closest('[data-close]')) closeCase(); });
 addEventListener('keydown', (e) => {
@@ -273,23 +319,37 @@ $$('[data-copy]').forEach((a) => a.addEventListener('click', () => {
 }));
 
 /* ---------------------------------------------------------------- cursor */
-initCursor($('.cursor'));
+const pointer = initCursor($('.cursor'), reduced);
 
 /* ---------------------------------------------------------------- glass */
 if (lensSupported) {
   document.documentElement.classList.add('has-lens');
   // the cursor lens is always 40px, its hover size
-  $('.cursor').style.setProperty('--lens', lensFilter('lens-cursor', 40, 40, { radius: 20, bevel: 14, strength: 18 }));
+  $('.cursor').style.setProperty('--lens', lensFilter('lens-cursor', 40, 40, {
+    radius: 20, bevel: 16, strength: 18, reflectiveRim: true
+  }));
 }
-glassify($('.nav .pill'), 'lens-pill', (w, h) => ({ radius: h / 2, bevel: h * 0.45, strength: 14 }));
+glassify($('.resume'), 'lens-resume', (w, h) => ({ radius: h / 2, bevel: h * 0.45, strength: 14 }));
+const menu = $('.menu');
+function toggleMenu(open) {
+  menu.setAttribute('aria-expanded', open);
+  $('.topbar').classList.toggle('expanded', open);
+}
+menu.addEventListener('click', () => toggleMenu(menu.getAttribute('aria-expanded') !== 'true'));
+document.addEventListener('click', e => { if (!menu.contains(e.target)) toggleMenu(false); });
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && menu.getAttribute('aria-expanded') === 'true') {
+    toggleMenu(false);
+    menu.focus();
+  }
+});
 
-// pointer position, used only to turn the portrait slightly towards the mouse
-// pointer position: turns the portrait slightly and carries the light that shades every dot
-const pointer = { x: innerWidth / 2, y: innerHeight / 2, active: false };
-addEventListener('pointermove', (e) => { pointer.x = e.clientX; pointer.y = e.clientY; pointer.active = e.pointerType === 'mouse' || e.pointerType === 'pen'; }, { passive: true });
-document.documentElement.addEventListener('pointerleave', () => { pointer.active = false; });
-// the light glides after the cursor; without one (touch, or the mouse has left) it rests upper left
-const light = { x: 0, y: 0, z: 2, ready: false };
+// Park the light above the left cheek until a pointing device is present.
+const light = { x: -0.48, y: 0.78, z: 1.08 };
+const turn = { yaw: 0, pitch: 0 };
+let portraitPoints;
+let lastFrame = 0;
+let elapsed = 0;
 
 /* ---------------------------------------------------------------- reveals */
 const io = new IntersectionObserver((entries) => {
@@ -309,22 +369,20 @@ const SHAPE_OF = { hero: 0, statement: 0, globe: 1, india: 2, experience: 3, app
 const DOTS = { hero: 'portrait', statement: 'portrait', globe: 14000, india: 'india', experience: 'ship', approach: 7000, work: 4500, recognition: 'fourth', contact: 2600 };
 // how far each dot may stray from its stippled spot (shape units, about 45% of the dot spacing),
 // enough to look hand-scattered without fraying any outline
-const JITTER = { hero: 0.0016, statement: 0.0016, globe: 0.006, india: 0.0027, experience: 0.0021, approach: 0.0035, work: 0.0045, recognition: 0.0058, contact: 0.0025 };
+const JITTER = { hero: 0, statement: 0, globe: 0.006, india: 0.0027, experience: 0.0021, approach: 0.0035, work: 0.0045, recognition: 0.0058, contact: 0.0025 };
 const fracFor = (name) => {
   const v = DOTS[name];
   const n = typeof v === 'string' ? meta[v]?.visible ?? 28000 : v;
   return field ? Math.min(1, n / field.N) : 1;
 };
-let meta = { portrait: { width: 0.77 }, india: { aspect: 0.9, bhopal: [0, 0] }, fourth: { aspect: 1.48 } };
+let meta = { portrait: {}, india: { aspect: 0.9, bhopal: [0, 0] }, fourth: { aspect: 1.48 } };
 let outlineC = [0, 0];
 let stops = [];
 let field = null;
 let view = { w: 4, h: 2.5, pxToWorld: 0.003 };
-const turn = { x: 0, y: 0 };
-
 // on phones these sections are taller than the screen, so their shape sits at the top and
 // scrolls away with the text instead of staying pinned behind it
-const FLOW = new Set(['experience', 'approach', 'recognition']);
+const FLOW = new Set(['statement', 'experience', 'approach', 'recognition']);
 
 /** Where each section puts its shape: A = [x, y, scale, rotY], B = [rotX, rotZ, alpha, size]. */
 function xfFor(name, t, P, drift = 0) {
@@ -333,15 +391,8 @@ function xfFor(name, t, P, drift = 0) {
   const B = [0, 0, 1, 1];
   switch (name) {
     case 'hero':
-      A[1] = -h * 0.06;
-      A[2] = P ? Math.min(h * 0.74, (w * 0.95) / meta.portrait.width) : h * 1.0;
-      A[3] = turn.y;
-      B[0] = turn.x;
-      break;
     case 'statement':
-      if (P) { A[1] = h * 0.17; A[2] = h * 0.5; A[3] = -0.35 + turn.y * 0.5; B[2] = 0.55; }
-      else { A[0] = w * 0.21; A[1] = -h * 0.04; A[2] = h * 0.92; A[3] = -0.5 + turn.y * 0.6; B[0] = turn.x * 0.5; }
-      break;
+      return portraitPose(name, view, P, t, drift, turn);
     case 'globe':
       A[2] = Math.min(h * 0.72, w * 0.82);
       A[3] = t * 0.22;
@@ -353,7 +404,8 @@ function xfFor(name, t, P, drift = 0) {
       break;
     case 'experience':
       if (P) { A[1] += h * 0.3; A[2] = w * 0.98; A[3] = -0.12; }
-      else { A[0] = w * 0.25; A[2] = Math.min(w * 0.47, h * 1.5); A[3] = -0.2 + Math.sin(t * 0.35) * 0.06; B[0] = 0.06; }
+      else { A[0] = w * 0.23; A[2] = Math.min(w * 0.44, h * 1.5); A[3] = -0.2 + Math.sin(t * 0.35) * 0.06; B[0] = 0.06; }
+      B[3] = 1.45;
       break;
     case 'approach':
       if (P) { A[1] += h * 0.31; A[2] = w * 1.35; B[1] = 0.32; }
@@ -371,6 +423,7 @@ function xfFor(name, t, P, drift = 0) {
       if (P) { A[1] += h * 0.31; A[2] = Math.min(h * 0.2, (w * 0.62) / meta.fourth.aspect); }
       else { A[0] = w * 0.27; A[2] = Math.min(h * 0.52, (w * 0.34) / meta.fourth.aspect); }
       A[3] = Math.sin(t * 0.5) * 0.2;
+      B[3] = 1.5;
       break;
     case 'contact':
       A[0] = outlineC[0];
@@ -383,13 +436,40 @@ function xfFor(name, t, P, drift = 0) {
 const workSec = $('.work');
 const closing = $('.work__closing');
 const workCount = $('.work-count');
+const previous = $('.work__nav .prev');
+const next = $('.work__nav .next');
+const tiles = $$('.tile', track);
+let currentProject = 0;
 let work = { top: 0, h: 1, startX: 0, endX: 0, centers: [] };
+
+function showProject(index, immediate = false) {
+  const top = work.positions?.[index];
+  if (top == null || !caseEl.hidden) return;
+  if (window.lenis) window.lenis.scrollTo(top, { immediate, duration: 0.95, easing: smooth });
+  else window.scrollTo({ top, behavior: 'instant' });
+}
+previous.addEventListener('click', () => showProject(Math.max(0, currentProject - 1)));
+next.addEventListener('click', () => showProject(currentProject + 1));
+let keyboardFocus = false;
+addEventListener('keydown', e => { keyboardFocus = ['Tab', 'ArrowLeft', 'ArrowRight'].includes(e.key); });
+addEventListener('pointerdown', () => { keyboardFocus = false; }, { passive: true });
+tiles.forEach((tile, index) => {
+  // Tab navigation should always reveal the focused card in the clipped reel.
+  tile.addEventListener('focus', () => {
+    if (keyboardFocus && caseEl.hidden) showProject(index, true);
+  });
+  tile.addEventListener('keydown', e => {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    e.preventDefault();
+    keyboardFocus = true;
+    tiles[index + (e.key === 'ArrowLeft' ? -1 : 1)]?.focus({ preventScroll: true });
+  });
+});
 
 function layoutWork() {
   const vw = innerWidth, vh = innerHeight;
-  track.style.transform = 'none';
   const trackW = track.scrollWidth;
-  const startX = vw * (isPortrait() ? 0.08 : 0.42);
+  const startX = (vw - track.firstElementChild.offsetWidth) * 0.5;
   const endX = -trackW - vw * 0.02;
   workSec.style.height = `${Math.round((startX - endX) / 0.86 + vh)}px`;
   work = { startX, endX, centers: $$('[role="listitem"]', track).map((li) => li.offsetLeft + li.offsetWidth / 2) };
@@ -399,6 +479,8 @@ const toWorld = (px, py) => [(px - innerWidth / 2) * view.pxToWorld, -(py - inne
 const toScreen = (wx, wy) => [innerWidth / 2 + wx / view.pxToWorld, innerHeight / 2 - wy / view.pxToWorld];
 
 function layout() {
+  if (!caseEl.hidden) { layoutPending = true; return; }
+  layoutPending = false;
   const vh = innerHeight;
   const P = isPortrait();
   if (field) { field.resize(); view = field.view; }
@@ -423,6 +505,14 @@ function layout() {
   const ws = stops.find((s) => s.name === 'work');
   work.top = ws.top;
   work.h = ws.h;
+  const span = Math.max(work.h - vh, 1);
+  work.positions = work.centers.map(c => {
+    const prog = (work.startX + c - innerWidth / 2) / (work.startX - work.endX);
+    return work.top + clamp(prog) * 0.86 * span;
+  });
+  currentProject = -1;
+  lastReelProgress = -1;
+  lastRender = null;
 
   // resting points for snap scrolling (wide screens only; on phones the text runs longer than
   // the screen, so the page scrolls freely)
@@ -432,17 +522,11 @@ function layout() {
     const mid = (st) => (st.y0 + Math.min(st.y1, maxScroll)) / 2;
     snapPoints.push(0, at.statement.top, mid(at.globe), mid(at.india), at.experience.top, at.approach.top);
     // each project card centred in the reel, then the closing line
-    const span = Math.max(work.h - vh, 1);
-    for (const c of work.centers) {
-      const prog = (work.startX - (innerWidth / 2 - c)) / (work.startX - work.endX);
-      if (prog >= 0 && prog <= 1) snapPoints.push(work.top + prog * 0.86 * span);
-    }
-    snapPoints.push(work.top + 0.94 * span);
+    snapPoints.push(...work.positions, work.top + 0.94 * span);
     snapPoints.push(at.recognition.top + Math.max(0, at.recognition.h - vh) / 2, maxScroll);
   }
 
   // frame of dots around the email, as seen when the page is scrolled to the end
-  const email = $('.contact__email');
   const contact = stops[stops.length - 1];
   const er = email.getBoundingClientRect();
   const holdScroll = Math.min(maxScroll, contact.top);
@@ -478,6 +562,7 @@ let snapPoints = [];
 
 /* ---------------------------------------------------------------- frame loop */
 const pins = $$('[data-pin]');
+const hero = $('.hero');
 const approach = $('.approach');
 const topbar = $('.topbar');
 const vCache = new Map();
@@ -485,6 +570,32 @@ let lastScroll = 0;
 let formStart = null;
 let form = reduced ? 1 : 0;
 let scrollTurb = 0;
+let lastRender = null;
+let lastReelProgress = -1;
+
+function moveReel(progress) {
+  if (progress === lastReelProgress) return;
+  lastReelProgress = progress;
+  const x = lerp(work.startX, work.endX, clamp(progress / 0.86));
+  track.style.transform = `translate3d(${x.toFixed(1)}px, 0, 0)`;
+  closing.dataset.active = progress > 0.87;
+  let nearest = 0, distance = Infinity;
+  work.centers.forEach((c, i) => {
+    const d = Math.abs(x + c - innerWidth / 2);
+    const proximity = smooth(clamp(1 - d / (work.centers[1] - work.centers[0] || innerWidth)));
+    const card = tiles[i].parentElement;
+    const value = proximity.toFixed(3);
+    if (card.style.getPropertyValue('--proximity') !== value) card.style.setProperty('--proximity', value);
+    if (d < distance) { distance = d; nearest = i; }
+  });
+  if (progress > 0.83) nearest = tiles.length;
+  if (nearest === currentProject) return;
+  currentProject = nearest;
+  workCount.textContent = pad2(Math.min(nearest + 1, tiles.length));
+  previous.disabled = nearest === 0;
+  next.disabled = nearest >= tiles.length - 1;
+  tiles.forEach((el, i) => el.classList.toggle('current', i === nearest));
+}
 
 function setV(el, v) {
   const prev = vCache.get(el);
@@ -504,24 +615,24 @@ function stateAt(s) {
 }
 
 function frame(now) {
+  if (!caseEl.hidden) {
+    lastFrame = now;
+    requestAnimationFrame(frame);
+    return;
+  }
   window.lenis?.raf(now);
   const s = window.lenis ? window.lenis.scroll : scrollY;
-  const t = now / 1000;
+  const dt = Math.min(0.065, (now - lastFrame) / 1000);
+  lastFrame = now;
   const P = isPortrait();
-
-  // the portrait turns slowly towards the pointer
-  const nx = (pointer.x / innerWidth) * 2 - 1, ny = (pointer.y / innerHeight) * 2 - 1;
-  turn.y = lerp(turn.y, reduced ? 0 : nx * 0.17 + Math.sin(t * 0.3) * 0.04, 0.04);
-  turn.x = lerp(turn.x, reduced ? 0 : ny * 0.09, 0.04);
-
-  // light: over the cursor and raised towards the viewer, so it rakes across surfaces
-  const [lx, ly] = pointer.active ? toWorld(pointer.x, pointer.y) : [-view.w * 0.32, view.h * 0.34];
-  const lz = pointer.active ? 2.0 : 2.4;
-  const k = light.ready ? 0.12 : 1;
-  light.x = lerp(light.x, lx, k);
-  light.y = lerp(light.y, ly, k);
-  light.z = lerp(light.z, lz, k);
-  light.ready = true;
+  const t = reduced ? 0 : (elapsed += dt);
+  if (!reduced) followPointer(turn, pointer, dt);
+  if (reduced && lastRender?.s === s && lastRender.x === pointer.x &&
+      lastRender.y === pointer.y && lastRender.active === pointer.active) {
+    requestAnimationFrame(frame);
+    return;
+  }
+  lastRender = reduced ? { s, ...pointer } : null;
 
   // scroll speed roughens the dots a little, then they settle
   scrollTurb = lerp(scrollTurb, clamp(Math.abs(window.lenis?.velocity || 0) / 45), 0.08);
@@ -537,42 +648,56 @@ function frame(now) {
       vis[B.name] = smooth(clamp((st.t - 0.55) / 0.45));
     }
     for (const el of pins) setV(el, vis[el.dataset.pin] || 0);
+    setV(hero, reduced ? 1 : 1 - smooth(clamp(s / (innerHeight * 0.62))));
     setV(approach, P ? 1 : vis.approach || 0);
 
     // horizontal project reel
-    const p = clamp((s - work.top) / Math.max(work.h - innerHeight, 1));
-    const x = lerp(work.startX, work.endX, clamp(p / 0.86));
-    track.style.transform = `translate3d(${x.toFixed(1)}px, 0, 0)`;
-    if (p > 0.885) track.setAttribute('data-exiting', 'true'); else track.removeAttribute('data-exiting');
-    closing.setAttribute('data-active', p > 0.9 ? 'true' : 'false');
-    let best = 0, bestD = Infinity;
-    work.centers.forEach((c, i) => { const d = Math.abs(x + c - innerWidth / 2); if (d < bestD) { bestD = d; best = i; } });
-    workCount.textContent = pad2(best + 1);
+    moveReel(clamp((s - work.top) / Math.max(work.h - innerHeight, 1)));
 
     if (field) {
-      if (formStart !== null && form < 1) form = clamp((now - formStart) / 2800);
+      if (form < 1) form = reduced || s > 10 ? 1 : clamp((now - formStart) / 2350);
       const from = SHAPE_OF[A.name], to = SHAPE_OF[B.name];
       const drift = (stop) => (P && FLOW.has(stop.name) && s > stop.y0 ? (s - stop.y0) * view.pxToWorld : 0);
+      let start = xfFor(A.name, t, P, drift(A));
+      let end = xfFor(B.name, t, P, drift(B));
+      // Orbit a single rigid model into About. Mixing the projected dots
+      // would flatten the face during this move.
+      if (from === 0 && to === 0) {
+        const blend = smooth(st.t);
+        if (A !== B) start = start.map((v, i) => v.map((x, j) => lerp(x, end[i][j], blend)));
+        end = start;
+      }
+      // Move the lamp along the view ray as the surface recedes. The lamp
+      // stays projected onto the white dot even as its depth changes.
+      const [lx, ly] = toWorld(pointer.x, pointer.y);
+      const portraitWeight = from === 0 ? (to === 0 ? 1 : 1 - smooth(st.t)) : 0;
+      const z = !pointer.active ? 1.08 : portraitWeight
+        ? lerp(0.99, lightDepth(portraitPoints, start, lx, ly), portraitWeight) : 0.99;
+      light.z = lerp(light.z, z, reduced ? 1 : 1 - Math.exp(-18 * dt));
+      const projection = 1 - light.z / 4.6;
+      const k = reduced || pointer.active ? 1 : 1 - Math.exp(-6 * dt);
+      light.x = lerp(light.x, pointer.active ? lx * projection : -0.48, k);
+      light.y = lerp(light.y, pointer.active ? ly * projection : 0.78, k);
+      const size = from === 0 ? start[0][2] : end[0][2];
+      const dot = size / view.pxToWorld * (field.N < 20000 ? 0.00305 : 0.00194);
       field.render({
-        from, to, t: st.t,
+        from, to, t: from === to ? 0 : st.t, dot,
         fracFrom: fracFor(A.name),
         fracTo: fracFor(B.name),
         jitFrom: JITTER[A.name],
         jitTo: JITTER[B.name],
-        fromXf: xfFor(A.name, t, P, drift(A)),
-        toXf: xfFor(B.name, t, P, drift(B)),
-        time: reduced ? 0 : t,
+        fromXf: start, toXf: end,
+        time: t,
         form,
-        turb: reduced ? 0 : from === to ? 0.04 : 0.3,
+        turb: reduced || from === to ? 0 : 0.3,
         scroll: reduced ? 0 : scrollTurb,
         light: [light.x, light.y, light.z],
-        lightOn: 1,
       });
     }
   }
 
   // the top bar hides on the way down and returns on the way up
-  if (Math.abs(s - lastScroll) > 3) {
+  if (Math.abs(s - lastScroll) > 3 && !topbar.classList.contains('expanded')) {
     topbar.setAttribute('data-hidden', s > lastScroll && s > innerHeight * 0.6 ? 'true' : 'false');
     lastScroll = s;
   }
@@ -581,68 +706,30 @@ function frame(now) {
 }
 
 /* ---------------------------------------------------------------- boot */
-const withTimeout = (p, ms) => Promise.race([p, new Promise((r) => setTimeout(r, ms))]);
-
 async function boot() {
-  const pre = $('.preloader');
-  const countEl = $('.preloader__count');
-  const ring = $('.preloader__ring');
-  const RING_DOTS = 28;
-  ring.innerHTML = Array.from({ length: RING_DOTS }, (_, i) => {
-    const a = (i / RING_DOTS) * Math.PI * 2 - Math.PI / 2;
-    return `<circle cx="${(Math.cos(a) * 44).toFixed(2)}" cy="${(Math.sin(a) * 44).toFixed(2)}" r="1.9"/>`;
-  }).join('');
-  const ringDots = $$('circle', ring);
-
-  let loaded = 0;
-  const total = 7;
-  const tick = (p) => p.then((v) => { loaded++; return v; });
-  const started = performance.now();
-  let shown = 0;
-  let done = false;
-  let lastStep = started;
-  const counter = new Promise((resolve) => {
-    const step = () => {
-      const now = performance.now();
-      const dt = (now - lastStep) / 1000;
-      lastStep = now;
-      // time based, so a throttled tab still finishes at the same pace
-      const target = Math.min((loaded / total) * 100, clamp((now - started) / 1300) * 100);
-      shown = Math.min(shown + (target - shown) * (1 - Math.exp(-dt * 7)) + dt * 25, target);
-      countEl.textContent = String(Math.round(shown)).padStart(3, '0');
-      const lit = Math.round((shown / 100) * RING_DOTS);
-      ringDots.forEach((c, i) => c.classList.toggle('on', i < lit));
-      if (done && shown >= 99.5) { countEl.textContent = '100'; resolve(); return; }
-      requestAnimationFrame(step);
-    };
-    step();
-  });
-
   const small = coarse || Math.min(innerWidth, innerHeight) < 600;
-  let shapes = null;
   try {
-    const manifest = await tick(fetch('assets/data/shapes.json').then((r) => r.json()));
-    const N = small ? manifest.tier1 : manifest.count;
+    const manifest = await fetch('assets/data/shapes.json').then(r => r.json());
     meta = manifest.shapes;
-    const names = ['portrait', 'india', 'ship', 'fourth'];
-    const [loadedShapes] = await Promise.all([
-      Promise.all(names.map((n) => tick(Shapes.loadShape(`assets/data/${manifest.shapes[n].file}`, N)))),
-      tick(withTimeout(document.fonts.ready, 2500)),
-      tick(withTimeout(document.fonts.load('italic 400 100px "Instrument Serif"'), 2500).catch(() => {})),
-    ]);
-    shapes = { N, list: loadedShapes };
-  } catch (err) {
-    console.warn('Shapes unavailable:', err);
-    loaded = total;
-  }
-
-  try {
-    if (!shapes) throw new Error('no shapes');
-    const { N, list: [portrait, india, ship, fourth] } = shapes;
-    field = new ParticleField($('#particles'), { count: N });
+    const canvas = $('#particles');
+    try {
+      field = new ParticleField(canvas, { count: small ? meta.portrait.tier1 : meta.portrait.visible });
+    } catch (err) {
+      // If shader compilation failed the old element is already bound to WebGL.
+      const { CanvasField } = await import('./canvas-field.js');
+      const replacement = canvas.cloneNode(false);
+      canvas.replaceWith(replacement);
+      field = new CanvasField(replacement, meta.portrait.tier1);
+      console.info('Using the software point renderer.', err.message);
+    }
+    const N = field.N;
+    const [portrait, india, ship, fourth] = await Promise.all(
+      ['portrait', 'india', 'ship', 'fourth'].map(n => Shapes.loadShape(`assets/data/${meta[n].file}`, N))
+    );
     view = field.view;
-    field.setShape(0, portrait);
-    field.setShape(1, Shapes.globe(N, Math.min(N, DOTS.globe)));
+    portraitPoints = portrait.points;
+    field.setShape(0, portrait.points, portrait.horizons);
+    field.setShape(1, Shapes.globe(N, DOTS.globe));
     field.setShape(2, india);
     field.setShape(3, ship);
     field.setShape(4, Shapes.helix(N));
@@ -654,29 +741,26 @@ async function boot() {
     document.body.classList.add('no-webgl');
   }
 
-  if (window.Lenis) {
+  if (window.Lenis && !reduced) {
     window.lenis = new window.Lenis({ autoRaf: false, anchors: true, allowNestedScroll: true, stopInertiaOnNavigate: true });
     updateScrollbar = initScrollbar(window.lenis) || null;
-    if (!coarse && !reduced) initSnap(window.lenis, () => snapPoints);
+    if (!coarse) initSnap(window.lenis, () => snapPoints);
   }
 
   layout();
+  formStart = performance.now();
+  $$('.hero .blur-anim').forEach(el => el.classList.add('is-visible'));
+  $('.scene').classList.add('is-ready');
   requestAnimationFrame(frame);
 
-  done = true;
-  await counter;
-  pre.setAttribute('data-dismissing', 'true');
-  setTimeout(() => pre.remove(), 900);
-  document.body.setAttribute('data-preloading', 'false');
-  $('.scene').classList.add('is-ready');
-  formStart = performance.now();
-  $$('.hero .blur-anim').forEach((el) => el.classList.add('is-visible'));
-  setTimeout(() => $$('.split, .blur-anim, .reveal, .rule, .boxed').forEach((el) => { if (!el.classList.contains('is-visible')) io.observe(el); }), 250);
-
   let rt;
-  const relayout = () => { clearTimeout(rt); rt = setTimeout(layout, 120); };
+  const relayout = () => { clearTimeout(rt); rt = setTimeout(layout, 100); };
   addEventListener('resize', relayout);
+  document.fonts.ready.then(relayout);
   new ResizeObserver(relayout).observe($('main'));
 }
 
+$$('.split, .blur-anim, .reveal, .rule, .boxed').forEach(el => {
+  if (!el.closest('.hero') && !el.classList.contains('is-visible')) io.observe(el);
+});
 boot();
