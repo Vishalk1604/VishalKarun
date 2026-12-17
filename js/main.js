@@ -729,7 +729,7 @@ async function boot() {
     view = field.view;
     portraitPoints = portrait.points;
     field.setShape(0, portrait.points, portrait.horizons);
-    field.setShape(1, Shapes.globe(N, DOTS.globe));
+    field.setShape(1, Shapes.globe(N, Math.min(N, DOTS.globe)));
     field.setShape(2, india);
     field.setShape(3, ship);
     field.setShape(4, Shapes.helix(N));

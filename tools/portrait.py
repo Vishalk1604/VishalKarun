@@ -12,7 +12,7 @@ from scipy.spatial import cKDTree
 
 from portrait_detail import curve, sculpt, strands
 
-TIERS = (14000, 32000)
+TIERS = (12000, 28000)
 HEIGHT = 785
 CENTER = (453, 424)
 
@@ -42,24 +42,22 @@ def read_depth(args, mask, x, y):
     z = z[tuple(ndi.distance_transform_edt(~valid, return_distances=False, return_indices=True))]
     z = ndi.gaussian_filter(np.clip(z, -220, 30), 2.4)
 
-    # The lenses hide the eye sockets from a monocular depth model. Set the
-    # eyes back and retain a distinct bridge and nose tip under the frames.
+    # The depth estimate flattens the area behind the lenses. Keep the
+    # correction broad so the lids and lips retain their measured contours.
     def bump(cx, cy, sx, sy):
         return np.exp(-0.5 * (((x - cx) / sx) ** 2 + ((y - cy) / sy) ** 2))
 
-    z -= 14 * (bump(387, 247, 26, 19) + bump(489, 224, 26, 19))
-    z += 12 * bump(443, 283, 15, 12) + 6 * bump(438, 263, 9, 26)
-    z += 4 * bump(455, 335, 24, 6) + 5 * bump(465, 382, 32, 12)
-    z += 9 * (bump(385, 286, 21, 16) + bump(498, 265, 22, 16))
-    z += 7 * (bump(385, 247, 16, 8) + bump(489, 225, 16, 8))
-    z += 5 * (bump(387, 248, 5, 5) + bump(490, 225, 5, 5))
-    z += 6 * bump(460, 370, 24, 13)
+    z -= 8 * (bump(387, 247, 26, 19) + bump(489, 224, 26, 19))
+    z += 9 * bump(443, 283, 16, 13) + 5 * bump(438, 263, 10, 26)
+    z += 7 * (bump(385, 286, 26, 20) + bump(498, 265, 26, 20))
+    z += 7 * bump(460, 372, 30, 18)
     return z
 
 
 def glasses(n, z, rng):
     # Lens rims, bridge and temples, including their return behind the ears.
-    # Each control point is x, y, z. Resample by arc length for even spacing.
+    # Each control point is x, y, z. Reduce the sampling rate where the
+    # temples recede, so their points don't stack up in the front view.
     paths = [
         [(338,235,-18),(362,227,-10),(398,222,0),(418,227,4),(422,247,4),
          (416,271,3),(402,285,-3),(378,290,-9),(354,287,-15),(344,271,-17),(338,235,-18)],
@@ -69,18 +67,32 @@ def glasses(n, z, rng):
         [(340,237,-18),(329,238,-28),(323,249,-75),(324,267,-138)],
         [(528,201,-12),(540,202,-24),(552,213,-71),(561,240,-123)]
     ]
-    pieces = []
+    pieces, normals, lengths = [], [], []
     for i, path in enumerate(paths):
+        if i >= 3:
+            path[0] = pieces[i - 3][0]
         line = curve(path)
         if i < 3:
             skin = ndi.map_coordinates(z, line[:, 1::-1].T, order=1)
             line[:, 2] = np.maximum(line[:, 2] + 4, skin + 6)
+        tangent = np.gradient(line, axis=0)
+        lengths.append(np.linalg.norm(tangent * [1, 1, .28], axis=1))
+        normal = np.column_stack(((line[:, 0] - 436) * .004, np.zeros(len(line)), np.ones(len(line))))
+        if i >= 3:
+            # Turn the normals outward with the arms instead of pointing
+            # them at the camera all the way back to the ears.
+            side = -1 if i == 3 else 1
+            normal[:, 0] = -side * tangent[:, 2]
+            normal[:, 2] = np.maximum(0, side * tangent[:, 0])
+            normal /= np.maximum(1e-6, np.linalg.norm(normal, axis=1, keepdims=True))
         pieces.append(line)
+        normals.append(normal)
     line = np.vstack(pieces)
-    index = ((np.arange(n) + rng.uniform(.1, .9, n)) * len(line) / n).astype(int)
+    distance = np.concatenate(lengths).cumsum()
+    index = distance.searchsorted((np.arange(n) + rng.uniform(.16, .84, n)) * distance[-1] / n)
     p = line[index] + rng.normal(0, 0.35, (n, 3))
-    normal = np.column_stack(((p[:, 0] - 436) * 0.004, np.zeros(n), np.ones(n)))
-    normal[:, :2] += rng.normal(0, .19, (n, 2))
+    normal = np.vstack(normals)[index]
+    normal[:, :2] += rng.normal(0, .12, (n, 2))
     return np.column_stack((p, np.ones(n), normal, np.ones(n)))
 
 
@@ -127,11 +139,9 @@ def surface_points(mask, z, tiers, rng):
     # More surface fits into a pixel on a slope. Limit depth jumps at occluding
     # contours, and reserve a finer, uniform spacing for the whole head.
     area = np.minimum(2.25, np.sqrt(1 + dx[yi, xi] ** 2 + dy[yi, xi] ** 2))
-    resolution = 1 + 1.05 * (1 - smooth(355, 490, yi))
-    # Preserve small facial features at roughly the same spacing as the
-    # individual strands above them. Both cheeks receive the same budget.
-    face = ((xi - 447) / 114) ** 2 + ((yi - 287 + (xi - 447) * .19) / 115) ** 2
-    resolution += 3.1 * (1 - smooth(.65, 1.43, face))
+    # The strand layer already covers the crown.
+    crown = 1 - smooth(130, 210, yi + .19 * (xi - 447))
+    resolution = 1 + .88 * (1 - smooth(355, 490, yi)) - .65 * crown
     weights = area * resolution ** 2
     p = area * resolution
     points = np.empty((0, 3))
@@ -197,9 +207,9 @@ def build(args, root, manifest):
     mask &= y > ndi.gaussian_filter1d(crown, 4)[None, :]
     z = read_depth(args, mask, x, y)
     paths = sculpt(z)
-    rim_counts = (172, 380)
+    rim_counts = (120, 262)
     side_counts = (900, 2100)
-    hair_counts = (932, 2100)
+    hair_counts = (695, 1600)
     counts = np.array(TIERS) - rim_counts - side_counts - hair_counts
     front = surface_points(mask, z, counts, rng)
     hair = strands(paths, z, mask, hair_counts[-1], rng)
